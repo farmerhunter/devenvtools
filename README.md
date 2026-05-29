@@ -6,7 +6,6 @@ Small shell utilities for local development environment setup.
 
 - `chatgpt-theme.sh` controls ChatGPT for macOS appearance behavior.
 - `setup-ls-style-modular.zsh` installs a modular zsh `ls`/`eza` style setup for macOS and Linux.
-- `setup-macos-ls-style-modular.zsh` is a compatibility wrapper for the old filename.
 - `setup-zsh-proxy-github-modular.zsh` installs the combined proxy and GitHub route setup for zsh. It configures proxy helpers, Git proxy, and GitHub route helpers from one module.
 
 ## Usage

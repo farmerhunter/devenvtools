@@ -401,12 +401,24 @@ ensure_source_block() {
   if grep -qF "$BEGIN_MARKER" "$ZSHRC" && grep -qF "$END_MARKER" "$ZSHRC"; then
     log "Updating existing ls-style source block in $ZSHRC"
 
-    awk -v begin="$BEGIN_MARKER" -v end="$END_MARKER" -v block="$SOURCE_BLOCK" '
-      BEGIN { in_block=0 }
-      index($0, begin) { print block; in_block=1; next }
-      index($0, end) { in_block=0; next }
-      !in_block { print }
-    ' "$ZSHRC" > "$tmp"
+    {
+      local in_block=0
+      local line
+      while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" == "$BEGIN_MARKER" ]]; then
+          print -r -- "$SOURCE_BLOCK"
+          in_block=1
+          continue
+        fi
+        if [[ "$line" == "$END_MARKER" ]]; then
+          in_block=0
+          continue
+        fi
+        if [[ "$in_block" -eq 0 ]]; then
+          print -r -- "$line"
+        fi
+      done < "$ZSHRC"
+    } > "$tmp"
   elif grep -qF "$BEGIN_MARKER" "$ZSHRC" || grep -qF "$END_MARKER" "$ZSHRC"; then
     rm -f "$tmp"
     fail "$ZSHRC contains only one ls-style managed marker. Fix the broken block manually."
