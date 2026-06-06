@@ -13,6 +13,7 @@ DEFAULT_PROXY_TEST_URL="https://api.github.com"
 DEFAULT_TIMEOUT=10
 DEFAULT_NO_PROXY="localhost,127.0.0.1,::1"
 DRY_RUN=0
+NO_LAUNCHCTL=0
 
 BEGIN_MARKER="# >>> managed-zsh-module-proxy-github >>>"
 END_MARKER="# <<< managed-zsh-module-proxy-github <<<"
@@ -43,6 +44,9 @@ Options:
   --zshrc FILE         zsh startup file to update. Default: $ZSHRC
   --module-file FILE   Module file to write. Default: $MODULE_FILE
   --dry-run            Show planned actions without modifying files.
+  --no-launchctl       Skip macOS GUI-level proxy env vars (launchctl).
+                       By default, launchctl is used on macOS so that IDEs
+                       (VSCode, Codex) inherit the proxy automatically.
   -h, --help           Show this help.
 
 Main commands installed:
@@ -116,6 +120,10 @@ while [[ "$#" -gt 0 ]]; do
       ;;
     --dry-run)
       DRY_RUN=1
+      shift
+      ;;
+    --no-launchctl)
+      NO_LAUNCHCTL=1
       shift
       ;;
     -h|--help)
@@ -769,6 +777,31 @@ github_route_reset() {
   __pg_ok "Cleared GitHub route settings for \$scope scope"
 }
 
+
+# Auto-export default proxy env vars when this module is sourced.
+# Ensures gh, curl, and IDE agents (VSCode, Codex) can reach GitHub
+# without manually running proxy_setup in every shell session.
+# Opt out per session: proxy_off
+# Opt out permanently: export PROXY_GITHUB_NO_AUTO_ENV=1 before sourcing this file.
+__pg_auto_export_env() {
+  if [[ -n "\${PROXY_GITHUB_NO_AUTO_ENV:-}" ]]; then
+    return 0
+  fi
+  if [[ -z "\${HTTPS_PROXY:-}" && -z "\${https_proxy:-}" ]]; then
+    export HTTP_PROXY=$quoted_proxy
+    export HTTPS_PROXY=$quoted_proxy
+    export ALL_PROXY=$quoted_proxy
+    export http_proxy=$quoted_proxy
+    export https_proxy=$quoted_proxy
+    export all_proxy=$quoted_proxy
+    if [[ -n "\${DEFAULT_NO_PROXY:-}" ]]; then
+      export NO_PROXY=$quoted_no_proxy
+      export no_proxy=$quoted_no_proxy
+    fi
+  fi
+}
+__pg_auto_export_env
+
 MODULEEOF
 }
 
@@ -906,6 +939,20 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
   verify_functions
 fi
 
+# --- macOS launchctl setup ---
+if [[ "$NO_LAUNCHCTL" -eq 0 && "$DRY_RUN" -eq 0 && "$(uname -s)" == "Darwin" ]]; then
+  log "Setting macOS GUI-level proxy env vars via launchctl..."
+  launchctl setenv HTTP_PROXY "$DEFAULT_PROXY_SERVER"
+  launchctl setenv HTTPS_PROXY "$DEFAULT_PROXY_SERVER"
+  launchctl setenv ALL_PROXY "$DEFAULT_PROXY_SERVER"
+  launchctl setenv http_proxy "$DEFAULT_PROXY_SERVER"
+  launchctl setenv https_proxy "$DEFAULT_PROXY_SERVER"
+  launchctl setenv all_proxy "$DEFAULT_PROXY_SERVER"
+  launchctl setenv NO_PROXY "$DEFAULT_NO_PROXY"
+  launchctl setenv no_proxy "$DEFAULT_NO_PROXY"
+  log "launchctl proxy env vars set. Restart GUI apps (VSCode, Codex) for them to take effect."
+fi
+
 if [[ "$DRY_RUN" -eq 1 ]]; then
   RESULT="Dry run complete. No files were changed."
 else
@@ -930,10 +977,18 @@ Main commands:
   proxy_status
   proxy_on / proxy_off
   proxy_switch URL
+  proxy_test
   github_route_auto
   github_route_status
   github_route_use [auto|https-proxy|https|ssh-443|ssh-22]
   github_route_reset
+
+Auto-env:
+  Proxy env vars (HTTPS_PROXY, HTTP_PROXY, …) are auto-exported on
+  every shell startup. gh, curl, and IDE agents get them automatically.
+  macOS launchctl: $(if [[ "$(uname -s)" == "Darwin" && "$NO_LAUNCHCTL" -eq 0 ]]; then echo "set (restart GUI apps to apply)"; else echo "skipped"; fi)
+  Opt out per session: proxy_off
+  Opt out permanently: export PROXY_GITHUB_NO_AUTO_ENV=1 in ~/.zshrc
 
 Apply now:
   source $(quote_zsh "$ZSHRC")
