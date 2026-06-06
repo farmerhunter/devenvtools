@@ -38,6 +38,7 @@ Usage:
 
 Options:
   --proxy URL          Default proxy URL. Default: $DEFAULT_PROXY_SERVER
+                       Common ports: 7890 (Clash), 7897, 1080, 1087, 10809
   --test-url URL       URL used to test proxy/GitHub reachability. Default: $DEFAULT_PROXY_TEST_URL
   --timeout SEC        curl/ssh timeout in seconds. Default: $DEFAULT_TIMEOUT
   --no-proxy LIST      Comma-separated no_proxy list. Default: $DEFAULT_NO_PROXY
@@ -55,6 +56,7 @@ Main commands installed:
   proxy_on                   Enable shell proxy and Git proxy
   proxy_off [--git]           Disable shell proxy; --git also clears Git proxy
   proxy_switch URL            Switch to a new proxy URL after testing it
+  proxy_test [URL]            Test proxy reachability
   github_route_auto           Auto-select and verify a GitHub route
   github_route_status         Show GitHub remote, route, Git proxy, and SSH config
   github_route_use METHOD     Use auto, https-proxy, https, ssh-443, or ssh-22
@@ -982,6 +984,11 @@ Main commands:
   github_route_status
   github_route_use [auto|https-proxy|https|ssh-443|ssh-22]
   github_route_reset
+
+Proxy:
+  Default: $DEFAULT_PROXY_SERVER
+  Change now:       proxy_switch http://127.0.0.1:<你的端口>
+  Change permanent:  $0 --proxy http://127.0.0.1:<你的端口>
 
 Auto-env:
   Proxy env vars (HTTPS_PROXY, HTTP_PROXY, …) are auto-exported on

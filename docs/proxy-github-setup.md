@@ -5,30 +5,34 @@
 ## 安装
 
 ```sh
-./setup-zsh-proxy-github-modular.zsh
+# 把端口改成你自己的代理端口。常见端口：7890 (Clash), 7897, 1080, 1087, 10809
+./setup-zsh-proxy-github-modular.zsh --proxy http://127.0.0.1:你的端口
 source ~/.zshrc
 ```
 
-### 选项
+安装完后会显示当前配置的代理地址及如何修改。也可以随时查看和切换：
+
+```sh
+proxy_status                      # 查看当前代理状态
+proxy_switch http://127.0.0.1:7890  # 切换到其他端口
+```
+
+如果不确定代理端口，运行 `proxy_setup` 让它自动检测：
+
+```sh
+proxy_setup
+```
+
+### 安装选项
 
 | 选项 | 说明 |
 |------|------|
-| `--proxy URL` | 默认代理地址，默认 `http://127.0.0.1:15236` |
-| `--test-url URL` | 代理/GitHub 连通性测试地址，默认 `https://api.github.com` |
+| `--proxy URL` | **默认代理地址**，默认 `http://127.0.0.1:15236`。这是你最可能需要改的选项 |
+| `--test-url URL` | 代理连通性测试地址，默认 `https://api.github.com` |
 | `--timeout SEC` | curl/ssh 超时秒数，默认 10 |
 | `--no-proxy LIST` | 逗号分隔的 no_proxy 列表 |
-| `--zshrc FILE` | zsh 启动文件路径 |
-| `--module-file FILE` | 模块文件写入路径 |
-| `--no-launchctl` | 跳过 macOS launchctl 设置（默认在 macOS 上自动执行） |
+| `--no-launchctl` | 跳过 macOS launchctl（默认在 macOS 上自动执行） |
 | `--dry-run` | 预览操作，不修改文件 |
-
-```sh
-# 自定义代理端口
-./setup-zsh-proxy-github-modular.zsh --proxy http://127.0.0.1:7890
-
-# 跳过 macOS GUI 级代理设置
-./setup-zsh-proxy-github-modular.zsh --no-launchctl
-```
 
 ## 自动代理环境变量
 
@@ -142,7 +146,7 @@ github_route_reset
 ### 首次设置
 
 ```sh
-./setup-zsh-proxy-github-modular.zsh
+./setup-zsh-proxy-github-modular.zsh --proxy http://127.0.0.1:你的端口
 source ~/.zshrc
 proxy_setup          # 配置 Git 全局代理
 github_route_auto    # 配置 GitHub 路由
