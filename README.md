@@ -17,6 +17,9 @@ Shell utilities for local development environment setup.
 # ChatGPT 主题自动切换
 ./chatgpt-theme.sh auto
 
+# Codex 本地环境备份（默认写入 ~/.codex_backup/.codex.bak.YYYYMMDD）
+./codex-backup.py backup
+
 source ~/.zshrc
 ```
 
@@ -27,6 +30,26 @@ proxy_test          # 测试代理是否可用
 proxy_status        # 查看代理和 GitHub 连通状态
 github_route_auto   # 自动选择 GitHub 最佳路由
 ```
+
+## Codex 本地环境备份与恢复
+
+备份会读取正在使用的 `~/.codex`，因此必须先完全退出 Codex：
+
+```sh
+./codex-backup.py backup --dry-run
+./codex-backup.py backup
+```
+
+校验和隔离恢复：
+
+```sh
+./codex-backup.py verify --backup ~/.codex_backup/.codex.bak.YYYYMMDD
+./codex-backup.py restore --backup ~/.codex_backup/.codex.bak.YYYYMMDD
+```
+
+恢复默认写入 `~/.codex_backup/.codex.restored.YYYYMMDD`，不会覆盖或移动现有
+`~/.codex`，所以隔离恢复可以在 Codex 运行时执行。当前版本不提供自动切换、
+覆盖或删除命令；未来如切换恢复结果到真实 `~/.codex`，仍必须先退出 Codex。
 
 ## 更多选项
 
