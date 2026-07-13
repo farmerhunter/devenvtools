@@ -1,2 +1,6 @@
 .DS_Store
 *.bak.*
+*.partial.*
+.codex.bak.*/
+.codex.restored.*/
+__pycache__/
