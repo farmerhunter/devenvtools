@@ -2,6 +2,18 @@
 
 Shell utilities for local development environment setup.
 
+## Terminal 一键安装与配置
+
+统一入口的设计覆盖 Zsh、Oh My Zsh、FHCompact 和 eza，以及新环境安装、旧配置迁移、更新和回退。规划和测试矩阵集中在 [Terminal 一键安装设计](docs/terminal-setup.md)。
+
+统一入口仍处于设计阶段。目前可以使用下方的独立 eza 命令和 FHCompact 兼容入口。按设计，macOS 需预先准备好 Homebrew 和 Command Line Tools。统一脚本将复用可用的 Git、Zsh、Oh My Zsh 和 eza，并按计划补齐缺项、安装 FHCompact 和列表配置。空白环境默认启用 FHCompact，已有环境保留用户主题。
+
+### 装完以后怎么改（拟议流程）
+
+- **先看安装结果。** 计划中的安装结果会列出新增、复用和保留的内容，以及实际使用的 `.zshrc`、托管目录、备份位置、终端入口和恢复步骤。若保留 Bash 作为登录 shell，可在每次打开终端后用 `zsh -il` 进入交互 Zsh，或让终端 profile 使用报告中的 Zsh 路径和 `-il` 参数。
+- **换主题。** 在实际生效的 `.zshrc` 中、加载 `oh-my-zsh.sh` 之前设置 `ZSH_THEME`，然后正常重开终端。本机自定义主题可用独立名字放在 `ZSH_CUSTOM/themes`。切回时用 `ZSH_THEME="FHCompact"`。这个选择独立于 eza、插件和登录 shell。
+- **改别名或恢复。** 在列表模块加载之后定义自己的别名。若 Zsh 启动异常，从可用的 Bash 会话（必要时用 `bash --noprofile --norc`）按安装结果的指引恢复托管配置。需要手动恢复时，先备份当前文件，再从报告所列的备份中比对并恢复相关段落，保留安装后自己新增的配置。
+
 ## 安装
 
 ```sh
@@ -23,7 +35,7 @@ Shell utilities for local development environment setup.
 source ~/.zshrc
 ```
 
-## FHCompact 双行提示符
+## FHCompact 双行提示符（现有独立入口）
 
 每台 Mac 需要已有 Git、Zsh 和 Oh My Zsh。首次使用先把仓库克隆到准备长期保留的位置，例如 `git clone https://github.com/farmerhunter/devenvtools.git ~/devenvtools`。已有克隆可以直接使用。在平时使用的 Zsh 中进入仓库目录，运行下面这条安装命令。
 
