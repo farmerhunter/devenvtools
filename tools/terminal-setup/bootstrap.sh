@@ -43,6 +43,10 @@ missing_packages() {
             missing="${missing}${missing:+ }$package"
         fi
     done
+    if [ "$platform" = linux ] && [ "$omz_state" = needs-download ] &&
+        [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then
+        missing="${missing}${missing:+ }ca-certificates"
+    fi
 }
 
 resolve_omz() {
@@ -100,6 +104,8 @@ physical_target() (
         CDPATH='' cd -P -- "$1" && pwd -P
         exit
     fi
+    # A dangling or non-directory link cannot be treated as a missing path component.
+    [ ! -L "$1" ] || exit 1
     name=${1##*/}
     case "$name" in ''|.|..) exit 1 ;; esac
     parent=${1%/*}

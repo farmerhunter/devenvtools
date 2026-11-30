@@ -189,6 +189,22 @@ fi
             self.assertIn(f"install -y --no-install-recommends {dependency}", self.trace.read_text())
         self.assert_original_rc()
 
+    def test_rejects_startup_file_with_dangling_intermediate_link(self):
+        self.linux()
+        zdotdir = self.home / "zsh-config"
+        zdotdir.mkdir()
+        self.env["ZDOTDIR"] = str(zdotdir)
+        target = self.home / "stage"
+        (zdotdir / "alias").symlink_to(target, target_is_directory=True)
+        rc = zdotdir / ".zshrc"
+        rc.symlink_to("alias/result")
+        result = self.run_release("--prepare", target, reuse_omz=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot resolve protected path", result.stderr)
+        self.assertFalse(target.exists())
+        self.assertEqual(rc.readlink(), Path("alias/result"))
+        self.assertFalse(self.trace.exists())
+
     def test_prepares_exact_assets_and_reuses_existing_dependencies(self):
         self.deps()
         result = self.run_release("--prepare", self.stage)
