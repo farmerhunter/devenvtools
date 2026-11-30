@@ -36,8 +36,7 @@ zsystem flock -t 0 -f lock_fd "$state/lock" || die 'another terminal configurati
 
 candidate_file=
 pointer_file=
-theme_file=
-trap '[[ -z $candidate_file ]] || rm -f -- "$candidate_file"; [[ -z $pointer_file ]] || rm -f -- "$pointer_file"; [[ -z $theme_file ]] || rm -f -- "$theme_file"' EXIT
+trap '[[ -z $candidate_file ]] || rm -f -- "$candidate_file"; [[ -z $pointer_file ]] || rm -f -- "$pointer_file"' EXIT
 
 set_pointer() {
     local name=$1 value=$2
@@ -123,8 +122,12 @@ publish() {
     cat "$record/after" > "$candidate_file"
     "$zsh_bin" -f -n "$candidate_file" || die 'candidate startup file does not parse'
     print -r -- "$next" > "$record/next"
-    set_pointer pending "${record:t}"
     same_before "$record" || die "startup file changed; backup: $record/before"
+    set_pointer pending "${record:t}"
+    if ! same_before "$record"; then
+        set_pointer pending ''
+        die "startup file changed; backup: $record/before"
+    fi
     mv -f -- "$candidate_file" "$rc"
     candidate_file=
     set_pointer current "$next"
@@ -369,7 +372,7 @@ legacy_theme_target() {
 }
 
 install_theme_bridge() {
-    local slot=$1 shim=$2 legacy_source=$3 previous_link=$4
+    local slot=$1 shim=$2 legacy_source=$3 previous_link=$4 legacy_slot=$5
     local legacy_archive=$state/legacy-FHCompact.zsh-theme
     mkdir -p -- "${slot:h}"
     if [[ -z $legacy_source ]]; then
@@ -384,14 +387,10 @@ install_theme_bridge() {
         (setopt NO_CLOBBER; cat "$legacy_source" > "$legacy_archive") ||
             die 'cannot archive the original theme before migration'
     fi
-    print -r -- "$previous_link" > "$record/legacy-theme.original-link"
-    theme_file=$(mktemp "${slot:h}/.devenvtools-theme.XXXXXXXX")
-    cat "$shim" > "$theme_file"
-    [[ -L $slot && $(readlink "$slot") == "$previous_link" && -f $slot ]] &&
-        cmp -s -- "$slot" "$legacy_archive" || die 'legacy theme changed during migration'
-    mv -f -- "$theme_file" "$slot"
-    theme_file=
-    print -r -- "Migrated the checkout theme link; preserved original content in $legacy_archive"
+    [[ -L $legacy_slot && $(readlink "$legacy_slot") == "$previous_link" && -f $legacy_slot ]] &&
+        cmp -s -- "$legacy_slot" "$legacy_archive" || die 'legacy theme changed during migration'
+    (setopt NO_CLOBBER; cat "$shim" > "$slot") || die "cannot install theme loader at $slot"
+    print -r -- "Migrated the checkout theme without replacing its link; archived content in $legacy_archive"
 }
 
 apply_configuration() {
@@ -425,7 +424,8 @@ apply_configuration() {
     custom_dir=${custom_dir:-"$omz_dir/custom"}
     [[ $custom_dir == /* ]] || die 'custom theme location must be absolute'
     renderer=$prepared/assets/setup-ls-style-modular.zsh
-    [[ -f $renderer && ! -L $renderer && -f $prepared/assets/themes/FHCompact.zsh-theme &&
+    [[ -f $renderer && -s $renderer && ! -L $renderer &&
+      -f $prepared/assets/themes/FHCompact.zsh-theme && -s $prepared/assets/themes/FHCompact.zsh-theme &&
       ! -L $prepared/assets/themes/FHCompact.zsh-theme ]] || die 'prepared release assets are missing'
     begin_record
     strip_blocks "$record/before" "$record/unmanaged" "$record/actual"
@@ -467,13 +467,17 @@ apply_configuration() {
     print -r -- "$theme" > "$record/theme.path"
     print -r -- "$list_module" > "$record/listing.path"
     theme_slot=$custom_dir/themes/FHCompact.zsh-theme
+    local legacy_slot=$theme_slot
     shadow=$custom_dir/FHCompact.zsh-theme
     theme_shim=$record/theme-loader
     cat > "$theme_shim" <<'DEVENVTOOLS_THEME'
+# Managed by devenvtools terminal setup.
 if [[ -n ${DEVENVTOOLS_FHCOMPACT-} && -f $DEVENVTOOLS_FHCOMPACT ]]; then
     source "$DEVENVTOOLS_FHCOMPACT"
 DEVENVTOOLS_THEME
     local legacy_archive=$state/legacy-FHCompact.zsh-theme
+    print -r -- "elif [[ -f ${(qq)legacy_slot} && -L ${(qq)legacy_slot} ]]; then" >> "$theme_shim"
+    print -r -- "    source ${(qq)legacy_slot}" >> "$theme_shim"
     print -r -- "elif [[ -f ${(qq)legacy_archive} ]]; then" >> "$theme_shim"
     print -r -- "    source ${(qq)legacy_archive}" >> "$theme_shim"
     print -r -- 'fi' >> "$theme_shim"
@@ -481,7 +485,11 @@ DEVENVTOOLS_THEME
         legacy_source=$(legacy_theme_target "$theme_slot" "$theme") || legacy_source=''
         if [[ -n $legacy_source ]]; then previous_link=$(readlink "$theme_slot"); fi
     fi
-    if [[ -n $legacy_source ]]; then
+    if [[ -f $shadow && ! -L $shadow ]] && cmp -s -- "$shadow" "$theme_shim"; then
+        theme_slot=$shadow
+        has_theme=yes
+    elif [[ -n $legacy_source ]]; then
+        theme_slot=$shadow
         has_theme=yes
     elif [[ -e $shadow || -L $shadow || -L $theme_slot ||
           ( -e $theme_slot && ! -f $theme_slot ) ]] ||
@@ -499,8 +507,8 @@ DEVENVTOOLS_THEME
         cp -R -- "$staged_omz" "$staged_location"
         mv -- "$staged_location" "$omz_dir"
     fi
-    if [[ $has_theme == yes && ( ! -e $theme_slot || -n $legacy_source ) ]]; then
-        install_theme_bridge "$theme_slot" "$theme_shim" "$legacy_source" "$previous_link"
+    if [[ $has_theme == yes && ! -e $theme_slot ]]; then
+        install_theme_bridge "$theme_slot" "$theme_shim" "$legacy_source" "$previous_link" "$legacy_slot"
     fi
     emit_candidate > "$record/after"
     if [[ -n $current ]] && cmp -s -- "$record/before" "$record/after"; then

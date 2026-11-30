@@ -29,7 +29,9 @@ class TerminalConfigurationTests(unittest.TestCase):
         (self.custom / "themes").mkdir(parents=True)
         (self.omz / "oh-my-zsh.sh").write_text('''
 git_current_branch() { return 1; }
-if [[ -n $ZSH_THEME && -f "$ZSH_CUSTOM/themes/$ZSH_THEME.zsh-theme" ]]; then
+if [[ -n $ZSH_THEME && -f "$ZSH_CUSTOM/$ZSH_THEME.zsh-theme" ]]; then
+    source "$ZSH_CUSTOM/$ZSH_THEME.zsh-theme"
+elif [[ -n $ZSH_THEME && -f "$ZSH_CUSTOM/themes/$ZSH_THEME.zsh-theme" ]]; then
     source "$ZSH_CUSTOM/themes/$ZSH_THEME.zsh-theme"
 fi
 ''')
@@ -63,6 +65,30 @@ fi
         self.assertIn("FHCompact", output)
         self.assertIn("ls ", output)
         self.assertNotIn("eza ", output)
+
+    def test_preview_reports_conflicts_before_creating_configuration(self):
+        compiled = self.rc.with_name(".zshrc.zwc")
+        compiled.write_bytes(b"compiled fixture")
+        blocked = self.run_release("--plan", "--use-system-ls", check=False)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("compiled startup file", blocked.stderr)
+        compiled.unlink()
+        shadow = self.custom / "FHCompact.zsh-theme"
+        shadow.write_text("# existing user file\n")
+        blocked = self.run_release("--plan", "--use-system-ls", "--use-fhcompact", check=False)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("existing custom-root theme shadows FHCompact", blocked.stderr)
+        self.assertFalse((self.home / ".config").exists())
+        self.assertFalse(self.rc.exists())
+        self.assertEqual(shadow.read_text(), "# existing user file\n")
+
+    def test_rejects_explicitly_empty_zdotdir_before_installing(self):
+        self.env["ZDOTDIR"] = ""
+        blocked = self.run_release("--apply", "--use-system-ls", check=False)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("ZDOTDIR is set but empty", blocked.stderr)
+        self.assertFalse((self.home / ".config").exists())
+        self.assertFalse((self.home / ".zshrc").exists())
 
     def test_existing_theme_and_unmanaged_edits_survive_apply_and_rollback(self):
         before = b'export ZSH="$HOME/.oh-my-zsh"\nZSH_THEME="personal"\nsource "$ZSH/oh-my-zsh.sh"\n'
@@ -107,15 +133,21 @@ fi
             '# <<< managed-zsh-module-ls-style <<<\n'
         )
         self.rc.write_text(before)
+        self.install_move_fault("before")
+        failed = self.run_release("--apply", "--use-system-ls", check=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(self.rc.read_text(), before)
+        self.assertEqual(slot.readlink(), old_theme)
+        self.env["PATH"] = os.environ["PATH"]
         result = self.run_release("--apply", "--use-system-ls")
-        self.assertIn("Migrated the checkout theme link", result.stdout)
         self.assertIn("Migrating standalone listing", result.stdout)
-        self.assertFalse(slot.is_symlink())
+        self.assertEqual(slot.readlink(), old_theme)
         self.assertNotIn("managed-zsh-module-ls-style", self.rc.read_text())
         checkout.rename(self.root / "checkout relocated")
         self.assertIn("ls ", self.interact("typeset -f fhcompact_print_context >/dev/null; alias ll"))
         self.run_release("--rollback")
         self.assertEqual(self.rc.read_text(), before)
+        self.assertEqual(slot.readlink(), old_theme)
         self.assertIn("legacy-list", self.interact("typeset -f fhcompact_print_context >/dev/null; alias ll"))
 
     def test_new_release_switches_resources_without_resetting_theme_or_alias(self):
@@ -215,6 +247,32 @@ exec "{real_mv}" "$@"
         self.assertIn("startup file changed", blocked.stderr)
         self.assertEqual(self.rc.read_bytes(), before)
         self.assertEqual(self.rc.stat().st_mode & 0o777, 0o640)
+        self.env["PATH"] = os.environ["PATH"]
+        self.run_release("--apply", "--use-system-ls")
+        self.assertEqual(self.rc.stat().st_mode & 0o777, 0o640)
+
+    def test_asset_write_failure_never_reports_ready_or_configures_startup(self):
+        fake_bin = self.root / "asset fault"
+        fake_bin.mkdir()
+        fake_cat = fake_bin / "cat"
+        real_cat = shutil.which("cat")
+        fake_cat.write_text(f"""#!/bin/sh
+if [ "$#" -ne 0 ]; then exec "{real_cat}" "$@"; fi
+IFS= read -r first || exit 1
+printf '%s\\n' "$first"
+if [ "$first" = "zmodload zsh/datetime" ]; then exit 73; fi
+exec "{real_cat}"
+""")
+        fake_cat.chmod(0o755)
+        self.env["PATH"] = str(fake_bin) + os.pathsep + os.environ["PATH"]
+        self.env["TMPDIR"] = str(self.root)
+        failed = self.run_release("--apply", "--use-system-ls", check=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("could not write embedded release assets", failed.stderr)
+        self.assertFalse(self.rc.exists())
+        files = list(self.root.glob("devenvtools-terminal.*/prepared/result/format"))
+        self.assertEqual(len(files), 1)
+        self.assertFalse(files[0].with_name("status").exists())
 
     def test_unrecognized_source_and_modified_managed_block_are_preserved(self):
         unknown = 'source "$(choose-init)/oh-my-zsh.sh"\n'

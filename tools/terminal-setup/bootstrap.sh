@@ -194,6 +194,83 @@ show_plan() {
     fi
 }
 
+preview_configuration() {
+    shell_dir=${ZDOTDIR:-"$HOME"}
+    state_dir=${XDG_CONFIG_HOME:-"$HOME/.config"}/devenvtools/terminal
+    case "$shell_dir:$state_dir" in /*:/*) ;; *) fail 'configuration directories must be absolute' ;; esac
+    [ -d "$shell_dir" ] || fail "ZDOTDIR is not a directory: $shell_dir"
+    startup=$shell_dir/.zshrc
+    [ ! -e "$startup.zwc" ] && [ ! -L "$startup.zwc" ] ||
+        fail "compiled startup file requires manual handling: $startup.zwc"
+    if [ -L "$startup" ] || { [ -e "$startup" ] && [ ! -f "$startup" ]; }; then
+        fail "startup file is not a regular editable file: $startup"
+    fi
+    theme_status=default
+    if [ -f "$startup" ]; then
+        theme_status=$(awk '
+            /^[[:space:]]*#/ {
+                if ($0 == "# >>> managed-zsh-module-ls-style >>>") legacy_open++
+                if ($0 == "# <<< managed-zsh-module-ls-style <<<") legacy_close++
+                next
+            }
+            /(^|[ ;])return([ ;]|$)/ {
+                print "terminal-setup: startup contains an early return at line " NR > "/dev/stderr"
+                error = 1
+            }
+            /oh-my-zsh[.]sh/ {
+                if ($0 != "source \"$ZSH/oh-my-zsh.sh\"" &&
+                    $0 != "source $ZSH/oh-my-zsh.sh" && $0 != ". \"$ZSH/oh-my-zsh.sh\"") {
+                    print "terminal-setup: unrecognized Oh My Zsh load at line " NR > "/dev/stderr"
+                    error = 1
+                }
+                loads++
+            }
+            /(^|[[:space:]])ZSH_THEME=/ { selected = 1 }
+            END {
+                if (legacy_open != legacy_close || legacy_open > 1) {
+                    print "terminal-setup: incomplete or duplicate legacy listing blocks" > "/dev/stderr"
+                    error = 1
+                } else if (legacy_open == 1) {
+                    print "Legacy listing: candidate for migration, identity checked on apply" > "/dev/stderr"
+                }
+                if (loads > 1) {
+                    print "terminal-setup: multiple Oh My Zsh load statements" > "/dev/stderr"
+                    error = 1
+                }
+                if (error) exit 1
+                print selected ? "preserve" : "default"
+            }
+        ' "$startup") || fail 'resolve startup conflicts before applying'
+    fi
+    planned_custom=$custom_dir
+    if [ -z "$planned_custom" ]; then
+        if [ "$omz_state" = reused ]; then
+            planned_custom=$omz_dir/custom
+        else
+            planned_custom=$state_dir/oh-my-zsh/custom
+        fi
+    fi
+    case "$planned_custom" in /*) ;; *) fail 'custom theme location must be absolute' ;; esac
+    if [ "$theme_selection" = FHCompact ]; then
+        theme_status=adopt
+    fi
+    shadow=$planned_custom/FHCompact.zsh-theme
+    if [ -e "$shadow" ] || [ -L "$shadow" ]; then
+        if [ ! -L "$shadow" ] && [ -f "$shadow" ] &&
+            grep -Fxq '# Managed by devenvtools terminal setup.' "$shadow"; then
+            printf 'FHCompact: installed theme bridge, checked on apply\n'
+        elif [ "$theme_status" != preserve ]; then
+            fail "an existing custom-root theme shadows FHCompact: $shadow"
+        else
+            printf 'FHCompact: preserving existing custom-root theme at %s\n' "$shadow"
+        fi
+    elif [ -L "$planned_custom/themes/FHCompact.zsh-theme" ]; then
+        printf 'FHCompact: existing theme link, identity checked before migration\n'
+    fi
+    printf 'Configuration preview: %s (theme: %s; custom directory: %s)\n' \
+        "$startup" "$theme_status" "$planned_custom"
+}
+
 apt_command() {
     if [ "$elevation" = sudo ]; then
         sudo apt-get "$@"
@@ -298,7 +375,7 @@ prepare() {
         command -v ls > "$destination/result/ls.path"
     fi
     mkdir "$destination/assets/themes"
-    embedded_assets "$destination/assets"
+    embedded_assets "$destination/assets" || fail 'could not write embedded release assets'
     prepare_omz
     printf '%s\n' "$omz_state" > "$destination/result/omz.state"
     printf '%s\n' "$omz_dir" > "$destination/result/omz.destination"
@@ -316,7 +393,7 @@ configuration_run() {
     if [ "$mode" = apply ]; then
         destination=$run_dir/prepared
         validate_destination
-        (prepare) || fail 'dependency preparation did not complete'
+        (prepare)
     fi
     configuration_zsh=$(command -v zsh) || fail 'zsh is required to configure or roll back'
     case "$configuration_zsh" in /*) ;; *) fail 'zsh must resolve to an absolute path' ;; esac
@@ -365,6 +442,9 @@ terminal_main() {
         shift
     done
     [ -n "${HOME:-}" ] || fail 'HOME is unset'
+    if [ "$mode" != prepare ] && [ "${ZDOTDIR+x}" = x ] && [ -z "$ZDOTDIR" ]; then
+        fail 'ZDOTDIR is set but empty; unset it or set it to the actual startup directory'
+    fi
     if [ "$mode" = rollback ]; then
         configuration_run
         return
@@ -377,6 +457,9 @@ terminal_main() {
     missing_packages
     resolve_package_manager
     show_plan
+    if [ "${mode:-plan}" != prepare ]; then
+        preview_configuration
+    fi
     case "$mode" in
         prepare) prepare ;;
         apply) configuration_run ;;

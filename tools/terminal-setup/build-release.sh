@@ -43,7 +43,7 @@ mkdir -- "$output" || fail 'release output must be a new directory'
     printf '%s\n' 'OMZ_SOURCE=https://github.com/ohmyzsh/ohmyzsh.git'
     printf 'embedded_assets() {\n'
     for path in themes/FHCompact.zsh-theme setup-ls-style-modular.zsh; do
-        printf '    cat > "$1/%s" <<%s\n' "$path" "'DEVENVTOOLS_EMBEDDED_ASSET_EOF'"
+        printf '    cat > "$1/%s" <<%s || return 1\n' "$path" "'DEVENVTOOLS_EMBEDDED_ASSET_EOF'"
         cat "$root/$path"
         printf 'DEVENVTOOLS_EMBEDDED_ASSET_EOF\n'
     done
