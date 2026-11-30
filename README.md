@@ -2,6 +2,39 @@
 
 Shell utilities for local development environment setup.
 
+## Terminal 一键安装与配置
+
+统一入口覆盖 Zsh、Oh My Zsh、FHCompact 和 eza，以及新环境安装、旧配置迁移、更新和回退。平台范围、构建步骤和测试矩阵见 [Terminal 一键安装设计](docs/terminal-setup.md)。
+
+从 [Terminal v1.0.0](https://github.com/farmerhunter/devenvtools/releases/tag/terminal-v1.0.0) 下载同一版本的 `terminal-setup.sh` 和 `SHA256SUMS`。保留下载的脚本，需要时可用它回退。只想单独安装主题或列表配置时，见[兼容入口](docs/terminal-setup.md#现有独立安装兼容入口)。
+
+首发已在 Apple Silicon Mac 的实际用户 Terminal 中试用，并在 Ubuntu 24.04 arm64 容器的交互 Zsh 中验收。Ubuntu 图形终端、Intel macOS、WSL 及其他 Linux 未验收。
+
+macOS 需要预先准备好 Homebrew 和 Command Line Tools。Ubuntu 24.04 使用现有可信 apt 源。脚本复用可用的 Git、Zsh、Oh My Zsh 和 eza，按计划补齐缺项。空白环境默认启用 FHCompact；已有环境保留用户主题。
+
+```sh
+# macOS
+shasum -a 256 -c SHA256SUMS
+# Ubuntu
+sha256sum -c SHA256SUMS
+```
+
+使用与你的平台对应的校验命令，确认通过后查看计划并安装：
+
+```sh
+sh terminal-setup.sh --plan
+sh terminal-setup.sh --apply
+```
+
+默认保留登录 shell。若它是 Bash，在新的终端标签页运行 `zsh -il`，或在终端 profile 中将启动命令设为安装报告中的 Zsh 路径加 `-il`。输入 `ll` 检查列表风格。
+
+### 装完以后怎么改
+
+- **先看安装结果。** 预览会列出待安装的依赖、主题策略和配置目标。安装报告会给出实际使用的 `.zshrc`、托管目录、备份路径和会话入口。
+- **换主题。** 在实际生效的 `.zshrc` 中、加载 `oh-my-zsh.sh` 之前设置 `ZSH_THEME`，然后正常重开终端。本机自定义主题可用独立名字放在 `ZSH_CUSTOM/themes`。切回时用 `ZSH_THEME="FHCompact"`。这个选择独立于 eza、插件和登录 shell。
+- **改别名或恢复。** 在列表模块加载之后定义自己的别名。若 Zsh 启动异常，从可用的 Bash 会话（必要时用 `bash --noprofile --norc`）执行 `sh terminal-setup.sh --rollback`。若回退提示冲突，先备份当前文件，再按报告中的备份路径比对和恢复相关段落。
+- **把满意的改动带到新机器。** 先用独立主题名或本机用户配置试改，正常重开终端确认效果。满意后，可以告诉 Codex 本机文件的位置和要带回的具体改动，先看仓库 diff，再提交 PR；也可以用 Git 手工完成。只提交选中的改动。通用改进随包含它的候选版本或发布版安装，在干净环境确认效果；个人偏好由自己管理，继续放在用户配置中。
+
 ## 安装
 
 ```sh
@@ -11,9 +44,6 @@ Shell utilities for local development environment setup.
 # 如果你的代理端口不同，指定 --proxy：
 ./setup-zsh-proxy-github-modular.zsh --proxy http://127.0.0.1:你的端口
 
-# ls / eza 样式美化
-./setup-ls-style-modular.zsh
-
 # ChatGPT 主题自动切换
 ./chatgpt-theme.sh auto
 
@@ -22,30 +52,6 @@ Shell utilities for local development environment setup.
 
 source ~/.zshrc
 ```
-
-## FHCompact 双行提示符
-
-每台 Mac 需要已有 Git、Zsh 和 Oh My Zsh。首次使用先把仓库克隆到准备长期保留的位置，例如 `git clone https://github.com/farmerhunter/devenvtools.git ~/devenvtools`。已有克隆可以直接使用。在平时使用的 Zsh 中进入仓库目录，运行下面这条安装命令。
-
-```zsh
-ZSH_CUSTOM="${ZSH_CUSTOM:-${ZSH:-$HOME/.oh-my-zsh}/custom}" ./setup-fhcompact.zsh
-```
-
-这条命令将当前 shell 的自定义目录传给脚本，即使 `ZSH_CUSTOM` 只在 `.zshrc` 中赋值也能生效。脚本在该目录的 `themes/FHCompact.zsh-theme` 创建指向克隆的符号链接。默认位置为 `$ZSH/custom/themes`。
-
-**启用。** 打开当前 Zsh 使用的 `${ZDOTDIR:-$HOME}/.zshrc`，记下原主题。在加载 Oh My Zsh 的语句之前，将生效的主题选择改成下面这行。保留原有加载语句和其他配置，然后打开新的终端标签页。
-
-```zsh
-ZSH_THEME="FHCompact"
-```
-
-第一行显示当前路径、Git 分支和改动标记，第二行的闪电随上一条命令的退出状态变色。
-
-**更新。** 在同一克隆中运行 `git pull --ff-only`，打开新标签页即可加载新版。也可重跑安装命令，现有链接会继续使用。
-
-**同名文件。** 如果安装报告冲突，先查看提示的路径。Oh My Zsh 会优先加载自定义目录根部的 `FHCompact.zsh-theme`。若要保留自己的版本，可继续使用原配置。若要迁移到仓库版，先将原文件与仓库中的 `themes/FHCompact.zsh-theme` 比对，移到尚未使用的备份路径，再运行安装命令。同名目录、指向其他位置的链接和断链也需要先由你处理。
-
-**回退。** 在 `.zshrc` 恢复原主题选择，打开新标签页。若原先使用的是本地版 FHCompact，先用 `ls -l` 核对安装位置的链接确实指向本克隆，再用 `unlink` 移除该链接，将备份放回原路径，保留 `ZSH_THEME="FHCompact"` 并打开新标签页。
 
 ## 验证
 

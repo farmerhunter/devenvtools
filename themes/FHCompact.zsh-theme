@@ -1,4 +1,10 @@
 zmodload zsh/datetime
+fhcompact_path_ellipsis='...'
+fhcompact_prompt_symbol='>'
+if zmodload zsh/langinfo 2>/dev/null && [[ ${(L)langinfo[CODESET]} == utf-8 ]]; then
+    fhcompact_path_ellipsis=$'\u2026'
+    fhcompact_prompt_symbol=$'\u26a1'
+fi
 
 function fhcompact_start_timer() {
   fhcompact_command_started=$EPOCHREALTIME
@@ -38,7 +44,7 @@ function fhcompact_print_context() {
         if (( COLUMNS > 0 && ${(m)#first_line} > COLUMNS )); then
           components=("${(@s:/:)relative}")
           if (( ${#components} > 2 )); then
-            label="${root:t}/"$'\u2026'"/${components[-2]}/${components[-1]}"
+            label="${root:t}/$fhcompact_path_ellipsis/${components[-2]}/${components[-1]}"
           fi
         fi
         ;;
@@ -63,4 +69,5 @@ function fhcompact_print_context() {
 autoload -Uz add-zsh-hook
 add-zsh-hook preexec fhcompact_start_timer
 add-zsh-hook precmd fhcompact_print_context
-PROMPT=$'%(?,%F{green},%F{red})\u26a1%f '
+PROMPT="%(?,%F{green},%F{red})$fhcompact_prompt_symbol%f "
+unset fhcompact_prompt_symbol
