@@ -6,7 +6,9 @@ Shell utilities for local development environment setup.
 
 统一入口覆盖 Zsh、Oh My Zsh、FHCompact 和 eza，以及新环境安装、旧配置迁移、更新和回退。平台范围、构建步骤和测试矩阵见 [Terminal 一键安装设计](docs/terminal-setup.md)。
 
-统一入口的候选版本在验收中。正式发布后，从 [GitHub Releases](https://github.com/farmerhunter/devenvtools/releases) 下载同一版本的 `terminal-setup.sh` 和 `SHA256SUMS`。发布前可以从候选分支构建制品，或使用[现有独立安装方式](docs/terminal-setup.md#现有独立安装兼容入口)。
+从 [Terminal v1.0.0](https://github.com/farmerhunter/devenvtools/releases/tag/terminal-v1.0.0) 下载同一版本的 `terminal-setup.sh` 和 `SHA256SUMS`。保留下载的脚本，需要时可用它回退。只想单独安装主题或列表配置时，见[兼容入口](docs/terminal-setup.md#现有独立安装兼容入口)。
+
+首发已在 Apple Silicon Mac 的实际用户 Terminal 中试用，并在 Ubuntu 24.04 arm64 容器的交互 Zsh 中验收。Ubuntu 图形终端、Intel macOS、WSL 及其他 Linux 未验收。
 
 macOS 需要预先准备好 Homebrew 和 Command Line Tools。Ubuntu 24.04 使用现有可信 apt 源。脚本复用可用的 Git、Zsh、Oh My Zsh 和 eza，按计划补齐缺项。空白环境默认启用 FHCompact；已有环境保留用户主题。
 

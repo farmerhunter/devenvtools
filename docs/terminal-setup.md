@@ -1,6 +1,6 @@
 # Terminal 一键安装与配置设计
 
-状态：统一安装候选正在验收。规划入口是 [Epic #23](https://github.com/farmerhunter/devenvtools/issues/23)，设计审阅在 [#24](https://github.com/farmerhunter/devenvtools/issues/24)。
+首发制品见 [Terminal v1.0.0](https://github.com/farmerhunter/devenvtools/releases/tag/terminal-v1.0.0)。规划见 [Epic #23](https://github.com/farmerhunter/devenvtools/issues/23)，设计审阅见 [#24](https://github.com/farmerhunter/devenvtools/issues/24)，实际验收证据见 [#27](https://github.com/farmerhunter/devenvtools/issues/27)。
 
 ## 目标与适用范围
 
@@ -17,8 +17,9 @@
 
 | 平台 | 首期安排 | 依赖与前置条件 |
 | --- | --- | --- |
-| macOS Apple Silicon / Intel | 首发验证目标 | 使用已配置的 Homebrew 及其所需的 Command Line Tools。预检识别 Homebrew 路径和当前架构；缺失时给出前置条件，不自动引导系统级安装。 |
-| Ubuntu 24.04 | 首发验证目标 | 使用系统现有可信 apt 源。先查明包可用性，再请求所需权限。验证至少一个明确记录的架构。 |
+| macOS Apple Silicon | 原生 Shell 验收通过，实际用户在 Terminal 试用正常 | 使用已配置的 Homebrew 及其所需的 Command Line Tools。预检识别 Homebrew 路径和当前架构；缺失时给出前置条件，不自动引导系统级安装。 |
+| macOS Intel | 未验收 | 不以 Apple Silicon 的结果代替 Intel 验收。 |
+| Ubuntu 24.04 arm64 | 普通 Bash 用户的容器安装及 Zsh PTY 验收通过；未验证图形终端 | 使用系统现有可信 apt 源。先查明包可用性，再请求所需权限。 |
 | Debian、其他 Linux | 后续验证 | 即便有 apt 路径，支持范围仍以对应发行版、架构及软件包验收为准。 |
 | Windows + WSL | 后续验证 | 复用通过验证的 Linux 发行版路径；Windows Terminal 的 profile 和字体在 Windows 端配置。 |
 
@@ -57,7 +58,7 @@ v1 沿用 Oh My Zsh 的 `ZSH_THEME`。安装器提供 FHCompact，空白环境�
 
 ## 验证矩阵
 
-隔离 HOME 与包管理器替身覆盖计划、故障和权限场景。真实交互 zsh 的 PTY 覆盖加载顺序与输出。首发系统还必须有真实终端验收。记录平台、CPU 架构、依赖版本、实际启动方式和结论。
+隔离 HOME 与包管理器替身覆盖计划、故障和权限场景。真实交互 Zsh 的 PTY 覆盖加载顺序与输出，但不替代桌面终端的视觉验收。下表保留完整验证目标；此次发布接受 macOS 实际用户试用和 Ubuntu 容器 PTY 的证据，Ubuntu 图形终端及未实测平台不计作通过。实际启动方式、版本和结论见 #27。
 
 | 场景 | 必须观察到的结果 |
 | --- | --- |
@@ -80,7 +81,7 @@ v1 沿用 Oh My Zsh 的 `ZSH_THEME`。安装器提供 FHCompact，空白环境�
 3. 接入配置所有权、旧版迁移、更新恢复和正常新会话验证。
 4. 完成跨平台验收后，根 README 将已验证的一键入口作为默认路径。旧入口移入兼容说明，并保留从现有安装迁移和回退的方法。
 
-本方案作为后续规划取代 [#21 的独立主题安装方案](https://github.com/farmerhunter/devenvtools/issues/21)，其 [PR #22](https://github.com/farmerhunter/devenvtools/pull/22) 是已交付功能的历史依据。README 标注统一入口的验收状态，旧安装方式保留在兼容章节。设计、运行流程和边界矩阵集中在本页，[#27](https://github.com/farmerhunter/devenvtools/issues/27) 记录各平台的实际验收证据。
+统一入口取代 [#21 的独立主题安装方案](https://github.com/farmerhunter/devenvtools/issues/21) 成为 README 的默认安装路径。其 [PR #22](https://github.com/farmerhunter/devenvtools/pull/22) 是原有能力的历史记录，旧入口保留在兼容章节。设计、运行流程和边界矩阵集中在本页，[#27](https://github.com/farmerhunter/devenvtools/issues/27) 记录各平台的实际验收证据。
 
 ## 构建候选制品
 
