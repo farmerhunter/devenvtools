@@ -28,6 +28,7 @@ mkdir -p -- "$state"
 [[ -d $state && -O $state && ! -L $state ]] || die "unsafe state directory: $state"
 state=${state:A}
 zmodload zsh/system || die 'zsh/system is required for configuration locking'
+zmodload zsh/stat || die 'zsh/stat is required for configuration change detection'
 [[ ! -L $state/lock && ( ! -e $state/lock || ( -f $state/lock && -O $state/lock ) ) ]] ||
     die 'unsafe configuration lock file'
 : >> "$state/lock"
@@ -35,7 +36,8 @@ zsystem flock -t 0 -f lock_fd "$state/lock" || die 'another terminal configurati
 
 candidate_file=
 pointer_file=
-trap '[[ -z $candidate_file ]] || rm -f -- "$candidate_file"; [[ -z $pointer_file ]] || rm -f -- "$pointer_file"' EXIT
+theme_file=
+trap '[[ -z $candidate_file ]] || rm -f -- "$candidate_file"; [[ -z $pointer_file ]] || rm -f -- "$pointer_file"; [[ -z $theme_file ]] || rm -f -- "$theme_file"' EXIT
 
 set_pointer() {
     local name=$1 value=$2
@@ -57,10 +59,18 @@ get_pointer() {
 
 setopt EXTENDED_GLOB
 
+startup_identity() {
+    local -A stat_fields
+    zstat -LH stat_fields -- "$rc" || return 1
+    print -r -- "$stat_fields[device] $stat_fields[inode] $stat_fields[mode] $stat_fields[uid] $stat_fields[gid] $stat_fields[mtime] $stat_fields[ctime]"
+}
+
 same_before() {
     local record=$1
     if [[ $(< "$record/existed") == yes ]]; then
-        [[ -f $rc && ! -L $rc ]] && cmp -s -- "$rc" "$record/before"
+        [[ -f $rc && ! -L $rc &&
+           $(startup_identity) == "$(< "$record/identity")" ]] &&
+            cmp -s -- "$rc" "$record/before"
     else
         [[ ! -e $rc && ! -L $rc ]]
     fi
@@ -84,6 +94,7 @@ begin_record() {
     record=$(mktemp -d "$state/generation.XXXXXXXX")
     print -r -- "$rc" > "$record/target"
     if [[ -f $rc && ! -L $rc ]]; then
+        startup_identity > "$record/identity" || die 'cannot inspect startup file metadata'
         cp -p -- "$rc" "$record/before"
         print -r -- yes > "$record/existed"
     elif [[ ! -e $rc && ! -L $rc ]]; then
@@ -149,7 +160,7 @@ rollback() {
 }
 
 strip_blocks() {
-    local input=$1 output=$2 prefix=$3 line part=
+    local input=$1 output=$2 prefix=$3 line part= end=
     local boot_seen=0 listing_seen=0
     : > "$output"
     : > "$prefix.boot"
@@ -160,15 +171,21 @@ strip_blocks() {
             '# >>> devenvtools terminal boot >>>')
                 [[ -z $part && $boot_seen == 0 ]] || die 'duplicate or nested boot block'
                 part=boot
+                end='# <<< devenvtools terminal boot <<<'
                 print -r -- '# devenvtools slot: boot' >> "$prefix.template"
                 boot_seen=1 ;;
-            '# >>> devenvtools terminal listing >>>')
+            '# >>> devenvtools terminal listing >>>'|'# >>> managed-zsh-module-ls-style >>>')
                 [[ -z $part && $listing_seen == 0 ]] || die 'duplicate or nested listing block'
                 part=listing
+                if [[ $line == '# >>> managed-zsh-module-ls-style >>>' ]]; then
+                    end='# <<< managed-zsh-module-ls-style <<<'
+                else
+                    end='# <<< devenvtools terminal listing <<<'
+                fi
                 print -r -- '# devenvtools slot: listing' >> "$prefix.template"
                 listing_seen=1 ;;
-            '# <<< devenvtools terminal boot <<<'|'# <<< devenvtools terminal listing <<<')
-                [[ -n $part && $line == "# <<< devenvtools terminal $part <<<" ]] ||
+            '# <<< devenvtools terminal boot <<<'|'# <<< devenvtools terminal listing <<<'|'# <<< managed-zsh-module-ls-style <<<')
+                [[ -n $part && $line == "$end" ]] ||
                     die 'unmatched managed block marker'
                 print -r -- "$line" >> "$prefix.$part"
                 part=
@@ -186,6 +203,28 @@ strip_blocks() {
     [[ -z $part ]] || die 'unterminated managed block'
 }
 
+recognize_legacy_listing() {
+    local open source_line close extra module_path quoted
+    local -a words
+    {
+        IFS= read -r open && IFS= read -r source_line && IFS= read -r close ||
+            die 'old listing block is incomplete'
+        if IFS= read -r extra; then die 'old listing block has additional edits'; fi
+    } < "$record/actual.listing"
+    words=(${(z)source_line})
+    (( ${#words} == 7 )) || die 'old listing block does not match the standalone installer'
+    module_path=${(Q)words[3]}
+    quoted=${module_path//\'/\'\\\'\'}
+    [[ $open == '# >>> managed-zsh-module-ls-style >>>' &&
+       $close == '# <<< managed-zsh-module-ls-style <<<' &&
+       $source_line == "[[ -f '$quoted' ]] && source '$quoted'" &&
+       $module_path == /* && -f $module_path && ! -L $module_path && -O $module_path ]] ||
+        die 'old listing block does not match the standalone installer'
+    grep -Fxq '# Managed by setup-ls-style-modular.zsh.' "$module_path" ||
+        die "old listing module could not be identified: $module_path"
+    print -r -- "Migrating standalone listing module: $module_path"
+}
+
 restore_blocks() {
     local input=$1 prefix=$2 line
     while IFS= read -r line; do
@@ -201,8 +240,13 @@ scan_unmanaged() {
     local line line_number=0 declared
     omz_source_line=0
     theme_line=0
+    listing_line=0
     while IFS= read -r line; do
         (( ++line_number ))
+        if [[ $line == '# devenvtools slot: listing' ]]; then
+            listing_line=$line_number
+            continue
+        fi
         if [[ $line == *'managed-zsh-module-ls-style '* ]]; then
             die 'existing standalone listing block requires explicit migration'
         fi
@@ -251,6 +295,9 @@ scan_unmanaged() {
     if (( theme_line != 0 && omz_source_line != 0 && theme_line > omz_source_line )); then
         die 'theme is assigned after Oh My Zsh initialization'
     fi
+    if (( listing_line != 0 && omz_source_line != 0 && listing_line < omz_source_line )); then
+        die 'existing listing block precedes Oh My Zsh; move the old block after initialization before migrating'
+    fi
 }
 
 emit_boot() {
@@ -274,6 +321,9 @@ emit_candidate() {
         case "$line" in
             '# devenvtools slot: boot') continue ;;
             '# devenvtools slot: listing')
+                if (( omz_source_line == 0 )); then
+                    continue
+                fi
                 emit_listing
                 listing_written=yes
                 continue ;;
@@ -303,9 +353,51 @@ emit_candidate() {
     return 0
 }
 
+legacy_theme_target() {
+    local slot=$1 expected=$2 resolved checkout origin
+    [[ -L $slot && -f $slot ]] || return 1
+    resolved=${slot:A}
+    [[ $resolved == */themes/FHCompact.zsh-theme ]] || return 1
+    cmp -s -- "$resolved" "$expected" || return 1
+    checkout=${resolved:h:h}
+    origin=$(git -C "$checkout" config --get remote.origin.url) || return 1
+    case "$origin" in
+        https://github.com/farmerhunter/devenvtools|https://github.com/farmerhunter/devenvtools.git|git@github.com:farmerhunter/devenvtools.git|ssh://git@github.com/farmerhunter/devenvtools.git)
+            print -r -- "$resolved" ;;
+        *) return 1 ;;
+    esac
+}
+
+install_theme_bridge() {
+    local slot=$1 shim=$2 legacy_source=$3 previous_link=$4
+    local legacy_archive=$state/legacy-FHCompact.zsh-theme
+    mkdir -p -- "${slot:h}"
+    if [[ -z $legacy_source ]]; then
+        (setopt NO_CLOBBER; cat "$shim" > "$slot") || die "cannot install theme loader at $slot"
+        return
+    fi
+    if [[ -e $legacy_archive || -L $legacy_archive ]]; then
+        [[ -f $legacy_archive && ! -L $legacy_archive ]] &&
+            cmp -s -- "$legacy_source" "$legacy_archive" ||
+            die 'existing legacy theme archive does not match'
+    else
+        (setopt NO_CLOBBER; cat "$legacy_source" > "$legacy_archive") ||
+            die 'cannot archive the original theme before migration'
+    fi
+    print -r -- "$previous_link" > "$record/legacy-theme.original-link"
+    theme_file=$(mktemp "${slot:h}/.devenvtools-theme.XXXXXXXX")
+    cat "$shim" > "$theme_file"
+    [[ -L $slot && $(readlink "$slot") == "$previous_link" && -f $slot ]] &&
+        cmp -s -- "$slot" "$legacy_archive" || die 'legacy theme changed during migration'
+    mv -f -- "$theme_file" "$slot"
+    theme_file=
+    print -r -- "Migrated the checkout theme link; preserved original content in $legacy_archive"
+}
+
 apply_configuration() {
     local listing prepared_zsh staged_omz renderer theme list_module has_theme=no
     local theme_slot theme_shim shadow mode staged_location
+    local legacy_source='' previous_link=''
     local -a render_flags
     [[ $(read_prepared format) == terminal-setup-preparation-v1 &&
        $(read_prepared status) == ready && $(read_prepared release) == "$release" ]] ||
@@ -346,8 +438,10 @@ apply_configuration() {
                 die "managed $part block changed; inspect backup: $previous/before"
         done
     else
-        [[ ! -s $record/actual.boot && ! -s $record/actual.listing ]] ||
-            die 'found managed blocks without their local transaction record'
+        [[ ! -s $record/actual.boot ]] || die 'found a managed boot block without its transaction record'
+        if [[ -s $record/actual.listing ]]; then
+            recognize_legacy_listing
+        fi
     fi
     scan_unmanaged
     if [[ $mode == reused && $omz_source_line == 0 && -e $rc && -s $rc && -z $current ]]; then
@@ -359,21 +453,37 @@ apply_configuration() {
     "$zsh_bin" -f "$renderer" --render-module "${render_flags[@]}" > "$list_module"
     [[ -s $list_module ]] && "$zsh_bin" -f -n "$list_module" || die 'invalid rendered listing module'
     print -r -- "$release" > "$record/release"
-    if [[ -n $current && -f $previous/release && $(< "$previous/release") == "$release" ]] &&
-        cmp -s -- "$theme" "$previous/FHCompact.zsh-theme" &&
-        cmp -s -- "$list_module" "$previous/ls-style.zsh"; then
-        theme=$previous/FHCompact.zsh-theme
-        list_module=$previous/ls-style.zsh
+    if [[ -n $current && -f $previous/release && $(< "$previous/release") == "$release" ]]; then
+        local old_theme old_listing
+        old_theme=$(< "$previous/theme.path")
+        old_listing=$(< "$previous/listing.path")
+        if [[ $old_theme == "$state"/generation.*/FHCompact.zsh-theme &&
+              $old_listing == "$state"/generation.*/ls-style.zsh ]] &&
+            cmp -s -- "$theme" "$old_theme" && cmp -s -- "$list_module" "$old_listing"; then
+            theme=$old_theme
+            list_module=$old_listing
+        fi
     fi
+    print -r -- "$theme" > "$record/theme.path"
+    print -r -- "$list_module" > "$record/listing.path"
     theme_slot=$custom_dir/themes/FHCompact.zsh-theme
     shadow=$custom_dir/FHCompact.zsh-theme
     theme_shim=$record/theme-loader
     cat > "$theme_shim" <<'DEVENVTOOLS_THEME'
 if [[ -n ${DEVENVTOOLS_FHCOMPACT-} && -f $DEVENVTOOLS_FHCOMPACT ]]; then
     source "$DEVENVTOOLS_FHCOMPACT"
-fi
 DEVENVTOOLS_THEME
-    if [[ -e $shadow || -L $shadow || -L $theme_slot ||
+    local legacy_archive=$state/legacy-FHCompact.zsh-theme
+    print -r -- "elif [[ -f ${(qq)legacy_archive} ]]; then" >> "$theme_shim"
+    print -r -- "    source ${(qq)legacy_archive}" >> "$theme_shim"
+    print -r -- 'fi' >> "$theme_shim"
+    if [[ ! -e $shadow && ! -L $shadow && -L $theme_slot ]]; then
+        legacy_source=$(legacy_theme_target "$theme_slot" "$theme") || legacy_source=''
+        if [[ -n $legacy_source ]]; then previous_link=$(readlink "$theme_slot"); fi
+    fi
+    if [[ -n $legacy_source ]]; then
+        has_theme=yes
+    elif [[ -e $shadow || -L $shadow || -L $theme_slot ||
           ( -e $theme_slot && ! -f $theme_slot ) ]] ||
         { [[ -f $theme_slot ]] && ! cmp -s -- "$theme_slot" "$theme_shim"; }; then
         if (( theme_line == 0 )) || [[ $theme_selection == FHCompact ]]; then
@@ -389,10 +499,8 @@ DEVENVTOOLS_THEME
         cp -R -- "$staged_omz" "$staged_location"
         mv -- "$staged_location" "$omz_dir"
     fi
-    if [[ $has_theme == yes && ! -e $theme_slot ]]; then
-        mkdir -p -- "${theme_slot:h}"
-        (setopt NO_CLOBBER; cat "$theme_shim" > "$theme_slot") ||
-            die "cannot install theme loader at $theme_slot"
+    if [[ $has_theme == yes && ( ! -e $theme_slot || -n $legacy_source ) ]]; then
+        install_theme_bridge "$theme_slot" "$theme_shim" "$legacy_source" "$previous_link"
     fi
     emit_candidate > "$record/after"
     if [[ -n $current ]] && cmp -s -- "$record/before" "$record/after"; then

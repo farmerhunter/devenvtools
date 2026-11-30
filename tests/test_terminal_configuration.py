@@ -86,6 +86,136 @@ fi
         self.assertIn("personal/loaded", self.interact('print -r -- "$ZSH_THEME/$PERSONAL_THEME"; alias ll'))
         self.assertIn("custom-list", self.interact("alias ll"))
 
+    def test_migrates_known_checkout_link_and_standalone_listing_then_restores(self):
+        checkout = self.root / "old checkout"
+        (checkout / "themes").mkdir(parents=True)
+        old_theme = checkout / "themes/FHCompact.zsh-theme"
+        shutil.copyfile(ROOT / "themes/FHCompact.zsh-theme", old_theme)
+        subprocess.run(["git", "init", "-q", checkout], check=True)
+        subprocess.run([
+            "git", "-C", checkout, "remote", "add", "origin",
+            "https://github.com/farmerhunter/devenvtools.git",
+        ], check=True)
+        slot = self.custom / "themes/FHCompact.zsh-theme"
+        slot.symlink_to(old_theme)
+        old_module = self.home / "old listing module.zsh"
+        old_module.write_text("# Managed by setup-ls-style-modular.zsh.\nalias ll='print legacy-list'\n")
+        before = (
+            'export ZSH="$HOME/.oh-my-zsh"\nZSH_THEME="FHCompact"\nsource "$ZSH/oh-my-zsh.sh"\n'
+            '# >>> managed-zsh-module-ls-style >>>\n'
+            f"[[ -f '{old_module}' ]] && source '{old_module}'\n"
+            '# <<< managed-zsh-module-ls-style <<<\n'
+        )
+        self.rc.write_text(before)
+        result = self.run_release("--apply", "--use-system-ls")
+        self.assertIn("Migrated the checkout theme link", result.stdout)
+        self.assertIn("Migrating standalone listing", result.stdout)
+        self.assertFalse(slot.is_symlink())
+        self.assertNotIn("managed-zsh-module-ls-style", self.rc.read_text())
+        checkout.rename(self.root / "checkout relocated")
+        self.assertIn("ls ", self.interact("typeset -f fhcompact_print_context >/dev/null; alias ll"))
+        self.run_release("--rollback")
+        self.assertEqual(self.rc.read_text(), before)
+        self.assertIn("legacy-list", self.interact("typeset -f fhcompact_print_context >/dev/null; alias ll"))
+
+    def test_new_release_switches_resources_without_resetting_theme_or_alias(self):
+        self.run_release("--apply", "--use-system-ls")
+        original = self.rc.read_text()
+        (self.custom / "themes/personal.zsh-theme").write_text("PERSONAL_THEME=loaded\n")
+        user_selection = original.replace('ZSH_THEME="FHCompact"', 'ZSH_THEME="personal"')
+        user_selection += "alias ll='print custom-list'\n"
+        self.rc.write_text(user_selection)
+        release = self.root / "new release"
+        subprocess.run([SH, BUILDER, "configuration-next", "a" * 40, release], check=True)
+        self.artifact = release / "terminal-setup.sh"
+        self.run_release("--apply", "--use-system-ls")
+        updated = self.rc.read_text()
+        self.assertNotEqual(updated, user_selection)
+        self.assertIn('ZSH_THEME="personal"', updated)
+        self.assertIn("custom-list", self.interact("alias ll"))
+        self.run_release("--rollback")
+        self.assertEqual(self.rc.read_text(), user_selection)
+
+    def install_move_fault(self, phase):
+        fake_bin = self.root / "fake bin"
+        fake_bin.mkdir(exist_ok=True)
+        real_mv = shutil.which("mv")
+        fake_mv = fake_bin / "mv"
+        fake_mv.write_text(f"""#!/bin/sh
+for last do :; done
+if [ "$last" = "$TEST_STARTUP_FILE" ]; then
+    if [ "$MOVE_PHASE" = before ]; then exit 71; fi
+    "{real_mv}" "$@" || exit
+    kill -TERM "$PPID"
+    exit 72
+fi
+exec "{real_mv}" "$@"
+""")
+        fake_mv.chmod(0o755)
+        self.env["PATH"] = str(fake_bin) + os.pathsep + os.environ["PATH"]
+        self.env["MOVE_PHASE"] = phase
+        self.env["TEST_STARTUP_FILE"] = str(self.rc.resolve())
+
+    def test_interruption_before_replace_preserves_previous_startup_and_allows_retry(self):
+        self.install_move_fault("before")
+        broken = self.run_release("--apply", "--use-system-ls", check=False)
+        self.assertNotEqual(broken.returncode, 0)
+        self.assertFalse(self.rc.exists())
+        self.env["PATH"] = os.environ["PATH"]
+        self.run_release("--apply", "--use-system-ls")
+        self.assertIn("ls ", self.interact("alias ll"))
+
+    def test_interruption_after_replace_recovers_the_current_record(self):
+        self.install_move_fault("after")
+        broken = self.run_release("--apply", "--use-system-ls", check=False)
+        self.assertNotEqual(broken.returncode, 0)
+        committed = self.rc.read_bytes()
+        self.env["PATH"] = os.environ["PATH"]
+        result = self.run_release("--apply", "--use-system-ls")
+        self.assertIn("Configuration already current", result.stdout)
+        self.assertEqual(self.rc.read_bytes(), committed)
+        self.assertIn("ls ", self.interact("alias ll"))
+
+    def test_lock_contention_leaves_the_startup_file_untouched(self):
+        self.run_release("--apply", "--use-system-ls")
+        before = self.rc.read_bytes()
+        lock = self.home / ".config/devenvtools/terminal/lock"
+        locker = subprocess.Popen(
+            [ZSH, "-fc", 'zmodload zsh/system && zsystem flock -t 0 -f held "$1" && print ready && read -r', "lock", lock],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            self.assertEqual(locker.stdout.readline(), "ready\n")
+            blocked = self.run_release("--apply", "--use-system-ls", check=False)
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn("another terminal configuration operation", blocked.stderr)
+            self.assertEqual(self.rc.read_bytes(), before)
+        finally:
+            locker.communicate("\n", timeout=5)
+
+    def test_checks_startup_file_metadata_again_before_replace(self):
+        before = b'export ZSH="$HOME/.oh-my-zsh"\nsource "$ZSH/oh-my-zsh.sh"\n'
+        self.rc.write_bytes(before)
+        self.rc.chmod(0o600)
+        fake_bin = self.root / "metadata fault"
+        fake_bin.mkdir()
+        fake_mv = fake_bin / "mv"
+        real_mv = shutil.which("mv")
+        real_chmod = shutil.which("chmod")
+        fake_mv.write_text(f"""#!/bin/sh
+for last do :; done
+case "$last" in */pending) "{real_chmod}" 640 "$TEST_STARTUP_FILE" || exit ;; esac
+exec "{real_mv}" "$@"
+""")
+        fake_mv.chmod(0o755)
+        self.env["PATH"] = str(fake_bin) + os.pathsep + os.environ["PATH"]
+        self.env["TEST_STARTUP_FILE"] = str(self.rc)
+        blocked = self.run_release("--apply", "--use-system-ls", check=False)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("startup file changed", blocked.stderr)
+        self.assertEqual(self.rc.read_bytes(), before)
+        self.assertEqual(self.rc.stat().st_mode & 0o777, 0o640)
+
     def test_unrecognized_source_and_modified_managed_block_are_preserved(self):
         unknown = 'source "$(choose-init)/oh-my-zsh.sh"\n'
         self.rc.write_text(unknown)
