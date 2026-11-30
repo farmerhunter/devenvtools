@@ -7,11 +7,14 @@ fail() {
 }
 
 usage() {
-    printf '%s\n' 'Usage: sh terminal-setup.sh [--plan | --prepare NEW_DIR]' \
-        '                           [--omz-dir ABSOLUTE_DIR] [--use-system-ls]' \
+    printf '%s\n' 'Usage: sh terminal-setup.sh [--plan | --prepare NEW_DIR | --apply | --rollback]' \
+        '                           [--omz-dir ABSOLUTE_DIR] [--custom-dir ABSOLUTE_DIR]' \
+        '                           [--use-system-ls] [--use-fhcompact] [--icons]' \
         'Verify the downloaded release against its published SHA-256 before running it.' \
         '--plan is the default and does not write files or contact package sources.' \
-        '--prepare may install packages from existing sources and stages assets in NEW_DIR.'
+        '--prepare may install packages from existing sources and stages assets in NEW_DIR.' \
+        '--apply prepares dependencies and configures the selected Zsh startup file.' \
+        '--rollback undoes the most recent managed configuration change.'
 }
 
 resolve_platform() {
@@ -61,6 +64,11 @@ resolve_omz() {
             fi
         fi
         omz_dir=${omz_dir:-"$HOME/.oh-my-zsh"}
+        managed_omz=${XDG_CONFIG_HOME:-"$HOME/.config"}/devenvtools/terminal/oh-my-zsh
+        if [ ! -e "$omz_dir" ] && [ ! -L "$omz_dir" ] &&
+            [ -f "$managed_omz/oh-my-zsh.sh" ]; then
+            omz_dir=$managed_omz
+        fi
     fi
     case "$omz_dir" in /*) ;; *) fail '--omz-dir must be absolute' ;; esac
     if [ -f "$omz_dir/oh-my-zsh.sh" ] && [ -r "$omz_dir/oh-my-zsh.sh" ]; then
@@ -176,6 +184,8 @@ show_plan() {
         done
     fi
     printf 'Oh My Zsh: %s (%s)\n' "$omz_dir" "$omz_state"
+    printf 'Zsh startup: %s/.zshrc\nLocal state: %s/devenvtools/terminal\n' \
+        "${ZDOTDIR:-$HOME}" "${XDG_CONFIG_HOME:-"$HOME/.config"}"
     if [ "$omz_state" = needs-download ]; then
         printf 'Oh My Zsh source: %s at %s\n' "$OMZ_SOURCE" "$OMZ_COMMIT"
     fi
@@ -297,11 +307,31 @@ prepare() {
     printf 'Dependencies and assets prepared: %s\n' "$destination"
 }
 
+configuration_run() {
+    umask 077
+    run_dir=$(mktemp -d "${TMPDIR:-/tmp}/devenvtools-terminal.XXXXXXXX") ||
+        fail 'cannot allocate a private preparation directory'
+    trap 'exit_code=$?; trap - 0; if [ "$exit_code" -eq 0 ]; then rm -rf -- "$run_dir"; else printf "Temporary data preserved: %s\n" "$run_dir" >&2; fi; exit "$exit_code"' 0
+    embedded_controller "$run_dir/configure.zsh"
+    if [ "$mode" = apply ]; then
+        destination=$run_dir/prepared
+        validate_destination
+        (prepare) || fail 'dependency preparation did not complete'
+    fi
+    configuration_zsh=$(command -v zsh) || fail 'zsh is required to configure or roll back'
+    case "$configuration_zsh" in /*) ;; *) fail 'zsh must resolve to an absolute path' ;; esac
+    "$configuration_zsh" -f "$run_dir/configure.zsh" "$mode" "$destination" \
+        "$RELEASE_VERSION" "$custom_dir" "$theme_selection" "$icons"
+}
+
 terminal_main() {
     destination=
     omz_dir=
     listing=eza
     mode=
+    custom_dir=${ZSH_CUSTOM:-}
+    theme_selection=preserve
+    icons=plain
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --help|-h) usage; return 0 ;;
@@ -316,16 +346,29 @@ terminal_main() {
                 case "$destination" in ''|-*) fail '--prepare requires a directory path' ;; esac
                 case "$destination" in /*) ;; *) destination=$PWD/$destination ;; esac
                 ;;
+            --apply|--rollback)
+                [ -z "$mode" ] || fail 'choose exactly one mode'
+                mode=${1#--} ;;
             --omz-dir)
                 [ "$#" -gt 1 ] || fail '--omz-dir requires a path'
                 shift
                 omz_dir=$1 ;;
             --use-system-ls) listing=system-ls ;;
+            --custom-dir)
+                [ "$#" -gt 1 ] || fail '--custom-dir requires a path'
+                shift
+                custom_dir=$1 ;;
+            --use-fhcompact) theme_selection=FHCompact ;;
+            --icons) icons=icons ;;
             *) fail "unknown option: $1" ;;
         esac
         shift
     done
     [ -n "${HOME:-}" ] || fail 'HOME is unset'
+    if [ "$mode" = rollback ]; then
+        configuration_run
+        return
+    fi
     resolve_platform
     resolve_omz
     if [ "${mode:-plan}" = prepare ]; then
@@ -334,7 +377,8 @@ terminal_main() {
     missing_packages
     resolve_package_manager
     show_plan
-    if [ "${mode:-plan}" = prepare ]; then
-        prepare
-    fi
+    case "$mode" in
+        prepare) prepare ;;
+        apply) configuration_run ;;
+    esac
 }

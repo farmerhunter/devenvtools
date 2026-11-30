@@ -18,8 +18,9 @@ case "$output" in /*) ;; *) output=$PWD/$output ;; esac
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 theme=$root/themes/FHCompact.zsh-theme
 listing=$root/setup-ls-style-modular.zsh
-[ -s "$theme" ] && [ -s "$listing" ] || fail 'release assets are missing'
-for asset in "$theme" "$listing"; do
+controller=$root/tools/terminal-setup/configure.zsh
+[ -s "$theme" ] && [ -s "$listing" ] && [ -s "$controller" ] || fail 'release assets are missing'
+for asset in "$theme" "$listing" "$controller"; do
     if grep -qx 'DEVENVTOOLS_EMBEDDED_ASSET_EOF' "$asset"; then
         fail "asset contains the reserved release delimiter: $asset"
     fi
@@ -46,7 +47,10 @@ mkdir -- "$output" || fail 'release output must be a new directory'
         cat "$root/$path"
         printf 'DEVENVTOOLS_EMBEDDED_ASSET_EOF\n'
     done
-    printf '}\nterminal_main "$@"\n'
+    printf '}\nembedded_controller() {\n'
+    printf '    cat > "$1" <<%s\n' "'DEVENVTOOLS_EMBEDDED_ASSET_EOF'"
+    cat "$controller"
+    printf 'DEVENVTOOLS_EMBEDDED_ASSET_EOF\n}\nterminal_main "$@"\n'
 } > "$output/terminal-setup.sh"
 (
     cd -- "$output"
