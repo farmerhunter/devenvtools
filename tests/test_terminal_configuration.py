@@ -65,6 +65,7 @@ fi
         self.assertIn("FHCompact", output)
         self.assertIn("ls ", output)
         self.assertNotIn("eza ", output)
+        self.assertIn(">%f", self.interact('print -r -- "$PROMPT"'))
 
     def test_preview_reports_conflicts_before_creating_configuration(self):
         compiled = self.rc.with_name(".zshrc.zwc")
@@ -127,12 +128,32 @@ fi
         old_module = self.home / "old listing module.zsh"
         old_module.write_text("# Managed by setup-ls-style-modular.zsh.\nalias ll='print legacy-list'\n")
         before = (
-            'export ZSH="$HOME/.oh-my-zsh"\nZSH_THEME="FHCompact"\nsource "$ZSH/oh-my-zsh.sh"\n'
+            'export ZSH="$HOME/.oh-my-zsh"\n'
+            f"ZSH_CUSTOM='{self.custom}'\n"
+            'ZSH_THEME="FHCompact"\nsource "$ZSH/oh-my-zsh.sh"\n'
             '# >>> managed-zsh-module-ls-style >>>\n'
             f"[[ -f '{old_module}' ]] && source '{old_module}'\n"
             '# <<< managed-zsh-module-ls-style <<<\n'
         )
         self.rc.write_text(before)
+        fake_bin = self.root / "bridge fault"
+        fake_bin.mkdir()
+        fake_cat = fake_bin / "cat"
+        real_cat = shutil.which("cat")
+        fake_cat.write_text(f"""#!/bin/sh
+case "${{1-}}" in */theme-loader) printf 'incomplete theme'; exit 73 ;; esac
+exec "{real_cat}" "$@"
+""")
+        fake_cat.chmod(0o755)
+        self.env["PATH"] = str(fake_bin) + os.pathsep + os.environ["PATH"]
+        failed = self.run_release("--apply", "--use-system-ls", check=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("cannot stage theme file", failed.stderr)
+        self.assertFalse((self.custom / "FHCompact.zsh-theme").exists())
+        self.assertEqual(self.rc.read_text(), before)
+        self.assertEqual(slot.readlink(), old_theme)
+        self.assertIn("legacy-list", self.interact("typeset -f fhcompact_print_context >/dev/null && alias ll"))
+        self.env["PATH"] = os.environ["PATH"]
         self.install_move_fault("before")
         failed = self.run_release("--apply", "--use-system-ls", check=False)
         self.assertNotEqual(failed.returncode, 0)

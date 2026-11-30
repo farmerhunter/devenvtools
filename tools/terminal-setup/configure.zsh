@@ -36,7 +36,8 @@ zsystem flock -t 0 -f lock_fd "$state/lock" || die 'another terminal configurati
 
 candidate_file=
 pointer_file=
-trap '[[ -z $candidate_file ]] || rm -f -- "$candidate_file"; [[ -z $pointer_file ]] || rm -f -- "$pointer_file"' EXIT
+asset_file=
+trap '[[ -z $candidate_file ]] || rm -f -- "$candidate_file"; [[ -z $pointer_file ]] || rm -f -- "$pointer_file"; [[ -z $asset_file ]] || rm -f -- "$asset_file"' EXIT
 
 set_pointer() {
     local name=$1 value=$2
@@ -357,11 +358,20 @@ emit_candidate() {
 }
 
 legacy_theme_target() {
-    local slot=$1 expected=$2 resolved checkout origin
+    local slot=$1 expected=$2 resolved checkout origin checksum
     [[ -L $slot && -f $slot ]] || return 1
     resolved=${slot:A}
     [[ $resolved == */themes/FHCompact.zsh-theme ]] || return 1
-    cmp -s -- "$resolved" "$expected" || return 1
+    if ! cmp -s -- "$resolved" "$expected"; then
+        if command -v sha256sum >/dev/null; then
+            checksum=$(sha256sum < "$resolved") || return 1
+        elif command -v shasum >/dev/null; then
+            checksum=$(shasum -a 256 < "$resolved") || return 1
+        else
+            return 1
+        fi
+        [[ ${checksum%% *} == 4847a6526396ad601bf42a408f4d071865c5acbaac87a6eff96b302e4cd54185 ]] || return 1
+    fi
     checkout=${resolved:h:h}
     origin=$(git -C "$checkout" config --get remote.origin.url) || return 1
     case "$origin" in
@@ -371,12 +381,23 @@ legacy_theme_target() {
     esac
 }
 
+publish_theme_file() {
+    local source_file=$1 destination_file=$2
+    command -v link >/dev/null || die 'link is required for atomic theme installation'
+    asset_file=$(mktemp "${destination_file:h}/.devenvtools-theme.XXXXXXXX")
+    cat "$source_file" > "$asset_file" && cmp -s -- "$source_file" "$asset_file" &&
+        "$zsh_bin" -f -n "$asset_file" || die "cannot stage theme file: $destination_file"
+    link "$asset_file" "$destination_file" || die "cannot publish theme file without replacing: $destination_file"
+    rm -f -- "$asset_file"
+    asset_file=
+}
+
 install_theme_bridge() {
     local slot=$1 shim=$2 legacy_source=$3 previous_link=$4 legacy_slot=$5
     local legacy_archive=$state/legacy-FHCompact.zsh-theme
     mkdir -p -- "${slot:h}"
     if [[ -z $legacy_source ]]; then
-        (setopt NO_CLOBBER; cat "$shim" > "$slot") || die "cannot install theme loader at $slot"
+        publish_theme_file "$shim" "$slot"
         return
     fi
     if [[ -e $legacy_archive || -L $legacy_archive ]]; then
@@ -384,12 +405,11 @@ install_theme_bridge() {
             cmp -s -- "$legacy_source" "$legacy_archive" ||
             die 'existing legacy theme archive does not match'
     else
-        (setopt NO_CLOBBER; cat "$legacy_source" > "$legacy_archive") ||
-            die 'cannot archive the original theme before migration'
+        publish_theme_file "$legacy_source" "$legacy_archive"
     fi
     [[ -L $legacy_slot && $(readlink "$legacy_slot") == "$previous_link" && -f $legacy_slot ]] &&
         cmp -s -- "$legacy_slot" "$legacy_archive" || die 'legacy theme changed during migration'
-    (setopt NO_CLOBBER; cat "$shim" > "$slot") || die "cannot install theme loader at $slot"
+    publish_theme_file "$shim" "$slot"
     print -r -- "Migrated the checkout theme without replacing its link; archived content in $legacy_archive"
 }
 
