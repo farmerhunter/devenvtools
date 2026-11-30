@@ -1,6 +1,50 @@
-# Terminal 一键安装与配置设计
+# Terminal 一键安装与配置
 
 首发制品见 [Terminal v1.0.0](https://github.com/farmerhunter/devenvtools/releases/tag/terminal-v1.0.0)。规划见 [Epic #23](https://github.com/farmerhunter/devenvtools/issues/23)，设计审阅见 [#24](https://github.com/farmerhunter/devenvtools/issues/24)，实际验收证据见 [#27](https://github.com/farmerhunter/devenvtools/issues/27)。
+
+## macOS 安装与回退
+
+首发已在 Apple Silicon Mac 的实际用户 Terminal 中试用；Intel macOS 未验收。不需要 clone 仓库。
+
+**1. 准备系统依赖。** 先运行 `xcode-select -p` 和 `brew --version`。缺少 Command Line Tools 时，运行 `xcode-select --install` 并完成系统安装；缺少 Homebrew 时，按 [Homebrew 官网](https://brew.sh/)安装，再按安装提示设置 `PATH`，确保当前窗口能运行 `brew --version`。本项目的脚本不安装这两项。
+
+**2. 下载、校验并预览。** 从同一版本的发布页取得 `terminal-setup.sh` 和 `SHA256SUMS`。以下命令会下载到 `~/Downloads/devenvtools-terminal-v1.0.0`，并且只在哈希校验通过后运行预览：
+
+```sh
+mkdir -p "$HOME/Downloads/devenvtools-terminal-v1.0.0" &&
+cd "$HOME/Downloads/devenvtools-terminal-v1.0.0" &&
+base='https://github.com/farmerhunter/devenvtools/releases/download/terminal-v1.0.0' &&
+curl -fLO "$base/terminal-setup.sh" &&
+curl -fLO "$base/SHA256SUMS" &&
+shasum -a 256 -c SHA256SUMS &&
+sh ./terminal-setup.sh --plan
+```
+
+看到 `terminal-setup.sh: OK` 再继续。`--plan` 只列出缺少的依赖、目标 `.zshrc` 和主题策略，不修改配置。
+
+**3. 安装并试用。** 确认预览无冲突后，在同一目录运行：
+
+```sh
+sh ./terminal-setup.sh --apply
+```
+
+脚本复用可用的 Git、Zsh、Oh My Zsh 和 eza，按计划补齐缺项，并在修改已有 `.zshrc` 前备份。空白配置默认启用 FHCompact，已有主题和登录 shell 保留。安装报告会给出实际使用的 `.zshrc`、托管目录和备份路径。新开 Terminal 窗口，如果是 Bash，先运行 `/bin/zsh -il`，再运行 `ll --version` 确认 `ll` 实际调用 eza。
+
+**4. 回退。** 保留原安装脚本和校验文件。需要时从能正常启动的 Shell 执行，例如 Bash（`/bin/bash --noprofile --norc`）：
+
+```sh
+cd "$HOME/Downloads/devenvtools-terminal-v1.0.0" &&
+shasum -a 256 -c SHA256SUMS &&
+sh ./terminal-setup.sh --rollback
+```
+
+回退只撤销最近一次托管配置变更，不卸载已安装的软件包。如果提示配置冲突，先备份当前文件，再按报告给出的路径比对，不要用旧备份整份覆盖 `.zshrc`。
+
+## Ubuntu 24.04 安装与回退
+
+使用系统现有可信 apt 源。首发只验收了 Ubuntu 24.04 arm64 容器中普通用户的交互 Zsh，未验收 Ubuntu 图形终端及其他架构。
+
+在同一目录下载同一版本的两个发布文件后，运行 `sha256sum -c SHA256SUMS && sh ./terminal-setup.sh --plan`。确认校验通过且计划无冲突后，运行 `sh ./terminal-setup.sh --apply`。若默认 Shell 是 Bash，在新终端运行安装报告给出的 Zsh 路径加 `-il`，再用 `ll --version` 检查。需要回退时，从可用的 Shell 执行 `sha256sum -c SHA256SUMS && sh ./terminal-setup.sh --rollback`。
 
 ## 目标与适用范围
 
@@ -13,7 +57,7 @@
 
 ## 分发与平台契约
 
-入口使用 POSIX `sh`，按版本发布为自包含脚本，内嵌 FHCompact 和 eza 配置。新机器可用浏览器或现有 HTTPS 客户端从项目发布页下载到本地，核对发布清单中的 SHA-256 后再执行，一次执行覆盖依赖准备和配置。校验值用于确认收到指定版本的制品，来源信任仍依赖官方发布页与操作者获取校验值的渠道。发布制品与校验值属于后续交付。
+入口使用 POSIX `sh`，按版本发布为自包含脚本，内嵌 FHCompact 和 eza 配置。新机器可用浏览器或现有 HTTPS 客户端从项目发布页下载到本地，核对发布清单中的 SHA-256 后再执行，一次执行覆盖依赖准备和配置。校验值用于确认收到指定版本的制品，来源信任仍依赖官方发布页与操作者获取校验值的渠道。
 
 | 平台 | 首期安排 | 依赖与前置条件 |
 | --- | --- | --- |
@@ -81,7 +125,7 @@ v1 沿用 Oh My Zsh 的 `ZSH_THEME`。安装器提供 FHCompact，空白环境�
 3. 接入配置所有权、旧版迁移、更新恢复和正常新会话验证。
 4. 完成跨平台验收后，根 README 将已验证的一键入口作为默认路径。旧入口移入兼容说明，并保留从现有安装迁移和回退的方法。
 
-统一入口取代 [#21 的独立主题安装方案](https://github.com/farmerhunter/devenvtools/issues/21) 成为 README 的默认安装路径。其 [PR #22](https://github.com/farmerhunter/devenvtools/pull/22) 是原有能力的历史记录，旧入口保留在兼容章节。设计、运行流程和边界矩阵集中在本页，[#27](https://github.com/farmerhunter/devenvtools/issues/27) 记录各平台的实际验收证据。
+统一入口取代 [#21 的独立主题安装方案](https://github.com/farmerhunter/devenvtools/issues/21) 成为 Terminal 的默认安装路径。根 README 作为各工具的索引，完整 Terminal 安装步骤集中在本页。其 [PR #22](https://github.com/farmerhunter/devenvtools/pull/22) 是原有能力的历史记录，旧入口保留在兼容章节。[#27](https://github.com/farmerhunter/devenvtools/issues/27) 记录各平台的实际验收证据。
 
 ## 构建候选制品
 
