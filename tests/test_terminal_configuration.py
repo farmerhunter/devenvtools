@@ -101,6 +101,15 @@ fi
         self.run_release("--rollback")
         self.assertEqual(self.rc.read_bytes(), before + b'export USER_EDIT=preserved\n')
 
+    def test_rollback_of_new_startup_file_preserves_appended_alias(self):
+        self.run_release("--apply", "--use-system-ls")
+        extra = b'alias trial_only="print local_preference"\n'
+        self.rc.write_bytes(self.rc.read_bytes() + extra)
+        self.run_release("--apply", "--use-system-ls")
+        self.run_release("--rollback")
+        self.assertEqual(self.rc.read_bytes(), extra)
+        self.assertIn("local_preference", self.interact("alias trial_only"))
+
     def test_repeat_preserves_chosen_theme_and_alias_after_managed_listing(self):
         self.run_release("--apply", "--use-system-ls")
         (self.custom / "themes/personal.zsh-theme").write_text("PERSONAL_THEME=loaded\n")

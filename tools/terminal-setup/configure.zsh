@@ -137,7 +137,7 @@ publish() {
 
 rollback() {
     [[ -n $current ]] || die 'no managed configuration to roll back'
-    local last=$state/$current outcome
+    local last=$state/$current outcome original_size
     [[ $(< "$last/target") == "$rc" && -f $rc && ! -L $rc ]] ||
         die "the active startup file does not match the recorded target: $last"
     command -v diff3 >/dev/null || die "diff3 is required for safe rollback; backup: $last/before"
@@ -150,7 +150,14 @@ rollback() {
         cmp -s -- "$record/actual.$part" "$record/expected.$part" ||
             die "managed $part block changed; current file preserved; backup: $last/before"
     done
-    if cmp -s -- "$record/last.unmanaged" "$record/old.unmanaged"; then
+    original_size=$(wc -c < "$last/after")
+    head -c "$original_size" "$record/before" > "$record/rollback-prefix"
+    if cmp -s -- "$record/rollback-prefix" "$last/after"; then
+        {
+            cat "$last/before"
+            tail -c "+$((original_size + 1))" "$record/before"
+        } > "$record/after"
+    elif cmp -s -- "$record/last.unmanaged" "$record/old.unmanaged"; then
         restore_blocks "$record/actual.template" "$record/restore" > "$record/after"
     else
         diff3 -m "$record/before" "$last/after" "$last/before" > "$record/after" || {

@@ -1,6 +1,6 @@
 # Terminal 一键安装与配置设计
 
-状态：待审阅。规划入口是 [Epic #23](https://github.com/farmerhunter/devenvtools/issues/23)，设计审阅在 [#24](https://github.com/farmerhunter/devenvtools/issues/24)。
+状态：统一安装候选正在验收。规划入口是 [Epic #23](https://github.com/farmerhunter/devenvtools/issues/23)，设计审阅在 [#24](https://github.com/farmerhunter/devenvtools/issues/24)。
 
 ## 目标与适用范围
 
@@ -80,4 +80,31 @@ v1 沿用 Oh My Zsh 的 `ZSH_THEME`。安装器提供 FHCompact，空白环境�
 3. 接入配置所有权、旧版迁移、更新恢复和正常新会话验证。
 4. 完成跨平台验收后，根 README 将已验证的一键入口作为默认路径。旧入口移入兼容说明，并保留从现有安装迁移和回退的方法。
 
-本方案作为后续规划取代 [#21 的独立主题安装方案](https://github.com/farmerhunter/devenvtools/issues/21)，其 [PR #22](https://github.com/farmerhunter/devenvtools/pull/22) 是已交付功能的历史依据。README 在设计阶段明确标注统一入口的状态，继续列出现有用户可执行的安装方式。设计、运行流程和边界矩阵集中在本页；issue 记录分工、依赖、审阅和验收证据。
+本方案作为后续规划取代 [#21 的独立主题安装方案](https://github.com/farmerhunter/devenvtools/issues/21)，其 [PR #22](https://github.com/farmerhunter/devenvtools/pull/22) 是已交付功能的历史依据。README 标注统一入口的验收状态，旧安装方式保留在兼容章节。设计、运行流程和边界矩阵集中在本页，[#27](https://github.com/farmerhunter/devenvtools/issues/27) 记录各平台的实际验收证据。
+
+## 构建候选制品
+
+维护者在对应提交的仓库根目录运行以下命令。最后一个参数必须是尚不存在的绝对目录；同一提交、主题 pin 和版本文字生成同样的制品文件及校验值。正式发布使用经审阅的版本号，临时验收可使用独立候选号。
+
+```sh
+sh tools/terminal-setup/build-release.sh terminal-v1-candidate \
+  "$(cat tools/terminal-setup/oh-my-zsh.commit)" /tmp/devenvtools-terminal-release
+```
+
+产物是 `terminal-setup.sh` 和 `SHA256SUMS`。验收时记录源码提交、制品校验值、Oh My Zsh 提交、平台和实际启动方式。运行 `--plan` 只预览，`--apply` 明确授权准备依赖并启用配置，`--rollback` 回退最近一次托管变更。可用 `--omz-dir` 或 `--custom-dir` 显式提供现有目录。仅在主动接管当前主题时用 `--use-fhcompact`。可选择 `--icons`，字体仍由终端显示端负责；主动降级时使用 `--use-system-ls`。
+
+如果环境已经导出空的 `ZDOTDIR`，安装器会停止并提示取消设置或填写正确目录。它不为推断动态 shell 配置而执行用户启动脚本。对不能自动接受的源语句、符号链接和用户编辑，报告具体冲突及备份路径。
+
+## 现有独立安装（兼容入口）
+
+独立的 eza 配置入口仍是 `./setup-ls-style-modular.zsh`。默认只生成配置，按需运行 `--install` 安装 eza，或用 `--no-icons` 使用无图标配置。
+
+已有 Git、Zsh 和 Oh My Zsh 的用户，可从一个长期保留的仓库克隆中独立安装 FHCompact：
+
+```zsh
+ZSH_CUSTOM="${ZSH_CUSTOM:-${ZSH:-$HOME/.oh-my-zsh}/custom}" ./setup-fhcompact.zsh
+```
+
+安装器在 `ZSH_CUSTOM/themes/FHCompact.zsh-theme` 创建指向克隆的符号链接。在实际 `.zshrc` 中记下原主题，改成 `ZSH_THEME="FHCompact"`，位置在加载 Oh My Zsh 之前；打开新终端生效。日后可在同一克隆中 `git pull --ff-only`，再打开新标签页。若安装提示同名目录、文件、其他链接或断链冲突，先核对实际路径和现有主题内容，再决定是否迁移。
+
+回退独立入口时，在 `.zshrc` 恢复原主题并重开终端。若此前有本地 FHCompact，请先核对被替换的位置确实是指向本克隆的链接，再按自己的备份恢复原文件。
