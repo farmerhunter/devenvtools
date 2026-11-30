@@ -110,6 +110,16 @@ fi
         self.assertEqual(self.rc.read_bytes(), extra)
         self.assertIn("local_preference", self.interact("alias trial_only"))
 
+    def test_rollback_separates_appended_alias_from_unterminated_original_line(self):
+        before = b'export ZSH="$HOME/.oh-my-zsh"\nsource "$ZSH/oh-my-zsh.sh"\n# local settings'
+        extra = b'alias trial_only="print local_preference"\n'
+        self.rc.write_bytes(before)
+        self.run_release("--apply", "--use-system-ls")
+        self.rc.write_bytes(self.rc.read_bytes() + extra)
+        self.run_release("--rollback")
+        self.assertEqual(self.rc.read_bytes(), before + b'\n' + extra)
+        self.assertEqual(self.interact("trial_only").strip(), "local_preference")
+
     def test_repeat_preserves_chosen_theme_and_alias_after_managed_listing(self):
         self.run_release("--apply", "--use-system-ls")
         (self.custom / "themes/personal.zsh-theme").write_text("PERSONAL_THEME=loaded\n")

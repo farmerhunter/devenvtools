@@ -153,9 +153,14 @@ rollback() {
     original_size=$(wc -c < "$last/after")
     head -c "$original_size" "$record/before" > "$record/rollback-prefix"
     if cmp -s -- "$record/rollback-prefix" "$last/after"; then
+        tail -c "+$((original_size + 1))" "$record/before" > "$record/rollback-append"
         {
             cat "$last/before"
-            tail -c "+$((original_size + 1))" "$record/before"
+            if [[ -s $last/before && -s $record/rollback-append ]] &&
+                (( $(tail -c 1 "$last/before" | wc -l) == 0 )); then
+                printf '\n'
+            fi
+            cat "$record/rollback-append"
         } > "$record/after"
     elif cmp -s -- "$record/last.unmanaged" "$record/old.unmanaged"; then
         restore_blocks "$record/actual.template" "$record/restore" > "$record/after"
