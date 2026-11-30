@@ -2,6 +2,12 @@
 
 Shell utilities for local development environment setup.
 
+## Terminal 一键安装与配置
+
+统一入口的设计覆盖 Zsh、Oh My Zsh、FHCompact 和 eza，以及新环境安装、旧配置迁移、更新和回退。规划和测试矩阵集中在 [Terminal 一键安装设计](docs/terminal-setup.md)。
+
+统一入口仍处于设计阶段。目前可以使用下方的独立 eza 命令和 FHCompact 兼容入口。
+
 ## 安装
 
 ```sh
@@ -23,7 +29,7 @@ Shell utilities for local development environment setup.
 source ~/.zshrc
 ```
 
-## FHCompact 双行提示符
+## FHCompact 双行提示符（现有独立入口）
 
 每台 Mac 需要已有 Git、Zsh 和 Oh My Zsh。首次使用先把仓库克隆到准备长期保留的位置，例如 `git clone https://github.com/farmerhunter/devenvtools.git ~/devenvtools`。已有克隆可以直接使用。在平时使用的 Zsh 中进入仓库目录，运行下面这条安装命令。
 
