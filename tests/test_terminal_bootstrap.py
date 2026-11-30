@@ -39,7 +39,7 @@ class TerminalBootstrapTests(unittest.TestCase):
             "MOCK_PIN": PIN,
             "LC_ALL": "C",
         }
-        for command in ("cat", "mkdir", "mv"):
+        for command in ("cat", "mkdir", "mv", "readlink"):
             (self.bin / command).symlink_to(shutil.which(command))
         self.host("Darwin", "arm64")
 
@@ -65,14 +65,25 @@ done
 exec "{awk}" "$@"
 ''')
         self.fake("sudo", 'echo "sudo $*" >> "$TRACE"; exec "$@"')
-        self.fake("apt-cache", f'echo "  Candidate: {candidate}"')
+        self.fake("apt-cache", f'if [ -n "{candidate}" ]; then echo "  Candidate: {candidate}"; fi')
         self.fake("apt-get", f'''
 echo "apt-get $*" >> "$TRACE"
 if [ "$1" = install ]; then
     [ "$4" != "{fail_install}" ] || exit 1
     cat > "$MOCK_BIN/$4" <<'PACKAGE'
 #!/bin/sh
-echo "$0 1.0"
+case "${{0##*/}}:$1" in
+    git:init) mkdir "$3" ;;
+    git:-C)
+        case "$3" in
+            fetch) echo "$*" >> "$TRACE" ;;
+            rev-parse) echo "$MOCK_PIN" ;;
+            *) echo '# staged' > "$2/oh-my-zsh.sh" ;;
+        esac
+        ;;
+    eza:--help) echo '--group-directories-first --icons --git --time-style --sort --tree --level' ;;
+    *) echo "$0 1.0" ;;
+esac
 PACKAGE
     "{shutil.which("chmod")}" +x "$MOCK_BIN/$4"
 fi
@@ -126,6 +137,56 @@ fi
         self.assertIn("Elevation: sudo", result.stdout)
         self.assertFalse(self.trace.exists())
         self.assertEqual(set(self.home.iterdir()), before)
+        self.assert_original_rc()
+
+    def test_apt_preview_distinguishes_cache_states_without_elevation(self):
+        for candidate, evidence in (
+            ("1.0", "cached candidate 1.0"),
+            ("(none)", "no candidate in current cache"),
+            ("", "unknown until cache refresh"),
+        ):
+            with self.subTest(candidate=candidate):
+                self.linux(candidate=candidate)
+                result = self.run_release("--plan")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"apt git: {evidence}", result.stdout)
+                self.assertFalse(self.trace.exists())
+
+    def test_rejects_absent_shell_and_omz_targets_before_package_commands(self):
+        self.linux()
+        zdotdir = self.home / "zsh config"
+        zdotdir.mkdir()
+        self.env["ZDOTDIR"] = str(zdotdir)
+        alias_dir = self.root / "alias"
+        alias_dir.symlink_to(zdotdir, target_is_directory=True)
+        dangling_target = self.root / "dangling target"
+        (zdotdir / ".zprofile").symlink_to(dangling_target)
+        for target in (
+            zdotdir / ".zshrc",
+            alias_dir / ".zshrc",
+            dangling_target,
+            self.home / ".oh-my-zsh",
+        ):
+            with self.subTest(target=target):
+                result = self.run_release("--prepare", target, reuse_omz=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("preparation directory conflicts", result.stderr)
+                self.assertFalse(target.exists())
+                self.assertFalse(self.trace.exists())
+        self.assert_original_rc()
+
+    def test_ubuntu_without_any_dependencies_reaches_ready_with_default_eza(self):
+        self.linux()
+        result = self.run_release("--prepare", self.stage, reuse_omz=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        handoff = self.stage / "result"
+        self.assertEqual((handoff / "status").read_text(), "ready\n")
+        self.assertEqual((handoff / "listing").read_text(), "eza\n")
+        self.assertEqual((handoff / "omz.state").read_text(), "staged\n")
+        self.assertEqual((handoff / "omz.commit").read_text().strip(), PIN)
+        for dependency in ("git", "zsh", "eza"):
+            self.assertTrue((handoff / f"{dependency}.path").is_file())
+            self.assertIn(f"install -y --no-install-recommends {dependency}", self.trace.read_text())
         self.assert_original_rc()
 
     def test_prepares_exact_assets_and_reuses_existing_dependencies(self):

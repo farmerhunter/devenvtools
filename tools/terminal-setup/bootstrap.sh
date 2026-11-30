@@ -90,10 +90,85 @@ resolve_package_manager() {
     esac
 }
 
+physical_target() (
+    case "$1" in
+        /) printf '/\n'; exit ;;
+        /*) ;;
+        *) exit 1 ;;
+    esac
+    if [ -d "$1" ]; then
+        CDPATH='' cd -P -- "$1" && pwd -P
+        exit
+    fi
+    name=${1##*/}
+    case "$name" in ''|.|..) exit 1 ;; esac
+    parent=${1%/*}
+    physical_parent=$(physical_target "${parent:-/}") || exit
+    printf '%s/%s\n' "${physical_parent%/}" "$name"
+)
+
+protected_target() (
+    path=$1
+    limit=0
+    while [ -L "$path" ]; do
+        [ "$limit" -lt 32 ] || exit 1
+        limit=$((limit + 1))
+        referent=$(readlink "$path") || exit
+        case "$referent" in
+            /*) path=$referent ;;
+            *) path=${path%/*}/$referent ;;
+        esac
+    done
+    physical_target "$path"
+)
+
+reject_overlap() {
+    target=$(protected_target "$1") || fail "cannot resolve protected path: $1"
+    case "$destination/" in
+        "$target/"*) fail "preparation directory conflicts with $1" ;;
+    esac
+    case "$target/" in
+        "$destination/"*) fail "preparation directory conflicts with $1" ;;
+    esac
+}
+
+validate_destination() {
+    if [ -e "$destination" ] || [ -L "$destination" ]; then
+        fail "preparation requires a new directory: $destination"
+    fi
+    [ -d "${destination%/*}/" ] || fail 'preparation directory parent must exist'
+    destination=$(physical_target "$destination") || fail 'cannot resolve preparation directory'
+    shell_dir=${ZDOTDIR:-"$HOME"}
+    case "$shell_dir" in /*) ;; *) fail 'ZDOTDIR must be resolved before preparation' ;; esac
+    reject_overlap "$omz_dir"
+    for dot_dir in "$HOME" "$shell_dir"; do
+        for config in .zshenv .zprofile .zshrc .zlogin .zlogout; do
+            reject_overlap "$dot_dir/$config"
+            reject_overlap "$dot_dir/$config.zwc"
+        done
+    done
+}
+
+apt_candidate() {
+    apt_policy=$(LC_ALL=C apt-cache -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= policy "$1") ||
+        return 1
+    printf '%s\n' "$apt_policy" | awk '$1 == "Candidate:" { print $2; exit }'
+}
+
 show_plan() {
     printf 'Release: %s\nPlatform: %s/%s\nMissing packages: %s\n' \
         "$RELEASE_VERSION" "$platform" "$machine" "${missing:-none}"
     printf 'Package manager: %s\nElevation: %s\nListing: %s\n' "$manager" "$elevation" "$listing"
+    if [ "$manager" = apt ]; then
+        for package in $missing; do
+            candidate=$(apt_candidate "$package") || candidate=
+            case "$candidate" in
+                '') printf 'apt %s: unknown until cache refresh\n' "$package" ;;
+                '(none)') printf 'apt %s: no candidate in current cache\n' "$package" ;;
+                *) printf 'apt %s: cached candidate %s\n' "$package" "$candidate" ;;
+            esac
+        done
+    fi
     printf 'Oh My Zsh: %s (%s)\n' "$omz_dir" "$omz_state"
     if [ "$omz_state" = needs-download ]; then
         printf 'Oh My Zsh source: %s at %s\n' "$OMZ_SOURCE" "$OMZ_COMMIT"
@@ -125,7 +200,7 @@ install_packages() {
             apt_command update -o APT::Update::Error-Mode=any ||
                 fail 'apt update failed or elevation was denied'
             for package in $missing; do
-                candidate=$(LC_ALL=C apt-cache policy "$package" | awk '$1 == "Candidate:" { print $2; exit }')
+                candidate=$(apt_candidate "$package") || fail "cannot read configured apt sources: $package"
                 case "$candidate" in
                     ''|'(none)') fail "no candidate in configured apt sources: $package" ;;
                 esac
@@ -247,6 +322,9 @@ terminal_main() {
     [ -n "${HOME:-}" ] || fail 'HOME is unset'
     resolve_platform
     resolve_omz
+    if [ "${mode:-plan}" = prepare ]; then
+        validate_destination
+    fi
     missing_packages
     resolve_package_manager
     show_plan
