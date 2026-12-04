@@ -20,12 +20,14 @@
 
 ## Codex 本地备份与恢复
 
-从仓库目录运行。备份前先完全退出 Codex，再预览并执行：
+从仓库目录运行。创建新备份前先完全退出 Codex，再预览并执行：
 
 ```sh
 ./codex-backup.py backup --dry-run
 ./codex-backup.py backup
 ```
+
+当天默认备份目录已存在时，`backup`（含 `--dry-run`）会直接校验并报告结果，可以在 Codex 运行时执行。如果校验失败，命令会返回错误，保留已有备份。显式指定 `--target` 时，该路径必须尚不存在。
 
 校验或隔离恢复时，将 `YYYYMMDD` 换成实际备份日期：
 

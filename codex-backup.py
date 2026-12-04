@@ -11,6 +11,8 @@ import sqlite3
 import subprocess
 import sys
 import tarfile
+import tempfile
+from contextlib import closing
 from pathlib import Path, PurePosixPath
 
 
@@ -191,8 +193,8 @@ def verify_archive(path: Path, expected: str) -> None:
 
 def verify_sqlite(path: Path) -> None:
     try:
-        uri = f"file:{path.as_posix()}?mode=ro"
-        with sqlite3.connect(uri, uri=True) as db:
+        uri = f"{path.as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
             row = db.execute("PRAGMA quick_check").fetchone()
         if not row or row[0] != "ok":
             raise BackupError(f"SQLite quick_check 失败: {path}: {row}")
@@ -287,12 +289,31 @@ def verify_backup(root: Path) -> dict:
     if found:
         raise BackupError("备份中发现禁止项: " + ", ".join(found))
     for path in (root / "data").rglob("*.sqlite"):
-        verify_sqlite(path)
+        # SQLite can create or update SHM even when the database is opened read-only.
+        try:
+            with tempfile.TemporaryDirectory(prefix="codex-backup-verify-") as tmp:
+                copy = Path(tmp) / path.name
+                shutil.copyfile(path, copy)
+                wal = path.with_name(path.name + "-wal")
+                if wal.is_file():
+                    shutil.copyfile(wal, copy.with_name(copy.name + "-wal"))
+                verify_sqlite(copy)
+        except (OSError, BackupError) as exc:
+            raise BackupError(f"SQLite 校验失败: {path.relative_to(root)}: {exc}") from exc
     return metadata
 
 
 def backup(args: argparse.Namespace) -> None:
-    source, target = normalize_path(args.source), normalize_path(args.target)
+    target_path = default_backup_path() if args.target is None else Path(args.target).expanduser()
+    if target_path.is_symlink():
+        raise BackupError(f"目标是符号链接，拒绝使用: {target_path}")
+    target = normalize_path(str(target_path) if args.target is None else args.target)
+    if args.target is None and target.exists():
+        print("当天备份已存在，开始校验", flush=True)
+        report_verification(target)
+        return
+
+    source = normalize_path(args.source)
     staging = Path(str(target) + f".partial.{os.getpid()}")
     print("开始 Codex 备份检查")
     print(f"  source:  {source}")
@@ -400,12 +421,15 @@ def restore(args: argparse.Namespace) -> None:
         raise
 
 
-def verify_command(args: argparse.Namespace) -> None:
-    root = normalize_path(args.backup)
+def report_verification(root: Path) -> None:
     print("开始校验 Codex 备份")
-    print(f"  backup: {root}")
+    print(f"  backup: {root}", flush=True)
     verify_backup(root)
     print("备份校验通过")
+
+
+def verify_command(args: argparse.Namespace) -> None:
+    report_verification(normalize_path(args.backup))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -413,7 +437,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     backup_parser = sub.add_parser("backup", help="创建白名单备份")
     backup_parser.add_argument("--source", default=str(Path.home() / ".codex"))
-    backup_parser.add_argument("--target", default=str(default_backup_path()))
+    backup_parser.add_argument("--target", help="指定新备份路径。省略时使用当天目录，若已存在则直接校验。")
     backup_parser.add_argument("--dry-run", action="store_true")
     backup_parser.add_argument("--compression-level", type=int, choices=range(1, 10), default=6)
     backup_parser.add_argument("--include-shell-snapshots", action=argparse.BooleanOptionalAction, default=True)

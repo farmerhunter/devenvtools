@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import sqlite3
 import subprocess
 import tempfile
@@ -39,9 +40,9 @@ class CodexBackupTests(unittest.TestCase):
         (source / "unknown-new-path").mkdir()
         return source
 
-    def invoke(self, *args):
+    def invoke(self, *args, env=None):
         return subprocess.run([str(SCRIPT), *map(str, args)], text=True,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
 
     def test_backup_verify_restore(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -76,6 +77,38 @@ class CodexBackupTests(unittest.TestCase):
             result = self.invoke("backup", "--source", source, "--target", target,
                                  "--skip-process-check")
             self.assertNotEqual(result.returncode, 0)
+
+    def test_default_backup_verifies_existing_backup_without_changing_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = self.make_source(root)
+            env = {**os.environ, "HOME": tmp}
+            backup = root / ".codex_backup" / f".codex.bak.{module.dt.date.today():%Y%m%d}"
+            result = self.invoke("backup", "--source", source, "--skip-process-check", env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+            database = backup / "data/state_5.sqlite"
+            with module.closing(sqlite3.connect(database)) as db:
+                self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+            for suffix in ("-wal", "-shm"):
+                database.with_name(database.name + suffix).unlink(missing_ok=True)
+            module.write_checksums(backup)
+            original_files = {path: module.digest(path) for path in module.regular_files(backup)}
+
+            for options in ((), ("--dry-run",)):
+                result = self.invoke("backup", *options, env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("当天备份已存在", result.stdout)
+                self.assertIn("备份校验通过", result.stdout)
+                self.assertEqual(original_files, {path: module.digest(path) for path in module.regular_files(backup)})
+            self.assertEqual(list(backup.parent.iterdir()), [backup])
+
+            damaged = backup / "data/rules/default.rules"
+            damaged.write_text("tampered")
+            result = self.invoke("backup", env=env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("checksum 不一致", result.stderr)
+            self.assertEqual(damaged.read_text(), "tampered")
 
     def test_dry_run_writes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
