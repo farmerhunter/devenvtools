@@ -27,6 +27,8 @@ DRY_RUN=0
 INSTALL=0
 INSTALL_FONT=0
 USE_ICONS=1
+RENDER_MODULE=0
+USE_SYSTEM_LS=0
 UNSET_LS_COLORS=0
 
 ZSHRC="${LS_STYLE_ZSHRC:-${HOME}/.zshrc}"
@@ -61,6 +63,8 @@ Options:
   --module-dir DIR       Write the zsh module to DIR/ls-style.zsh.
   --zshrc FILE           Add/update the managed source block in FILE.
   --no-icons             Do not pass --icons to eza aliases.
+  --render-module        Print the module without installing or editing shell files.
+  --use-system-ls        Use the system ls even when eza is available.
   --unset-ls-colors      Unset LS_COLORS in the generated module.
   --dry-run              Show planned actions without modifying files or installing packages.
   -h, --help             Show this help.
@@ -111,6 +115,14 @@ while [[ "$#" -gt 0 ]]; do
       ;;
     --no-icons)
       USE_ICONS=0
+      shift
+      ;;
+    --render-module)
+      RENDER_MODULE=1
+      shift
+      ;;
+    --use-system-ls)
+      USE_SYSTEM_LS=1
       shift
       ;;
     --unset-ls-colors)
@@ -213,7 +225,7 @@ EOF
 
   cat <<EOF
 
-if command -v eza >/dev/null 2>&1; then
+if [[ "$USE_SYSTEM_LS" -eq 0 ]] && command -v eza >/dev/null 2>&1; then
   alias l='eza ${icons}--group-directories-first'
   alias ll='eza -lh ${icons}--group-directories-first --git --time-style=long-iso'
   alias la='eza -lah ${icons}--group-directories-first --git --time-style=long-iso'
@@ -246,6 +258,10 @@ EOF
 }
 
 MODULE_CONTENT="$(generate_module_content)"
+if [[ "$RENDER_MODULE" -eq 1 ]]; then
+  print -r -- "$MODULE_CONTENT"
+  exit 0
+fi
 
 run() {
   if [[ "$DRY_RUN" -eq 1 ]]; then
